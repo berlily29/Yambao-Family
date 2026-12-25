@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=20" />
+  <link rel="stylesheet" href="./styles.css?v=22" />
 </head>
 <body>
   <!-- Private Family Access Code Gate -->
@@ -254,19 +254,20 @@
             <div class="field">
               <label for="hhParentSelect">Connected Under Which Parent Household?</label>
               <select id="hhParentSelect" class="input">
-                <option value="">— Root / 1st Generation Household —</option>
+                <option value="">— Founding Root (No Parent Household) —</option>
               </select>
             </div>
 
             <div class="field">
-              <label for="hhGenerationReadout">Generation (Auto-calculated, editable)</label>
+              <label for="hhGenerationSelect">Lineage Level (Auto-calculated, editable)</label>
               <select id="hhGenerationSelect" class="input">
-                <option value="1">1st Generation</option>
-                <option value="2">2nd Generation</option>
-                <option value="3">3rd Generation</option>
-                <option value="4">4th Generation</option>
-                <option value="5">5th Generation</option>
-                <option value="6">6th Generation</option>
+                <option value="1">Root (Founding Ancestors)</option>
+                <option value="2">1st Generation</option>
+                <option value="3">2nd Generation</option>
+                <option value="4">3rd Generation</option>
+                <option value="5">4th Generation</option>
+                <option value="6">5th Generation</option>
+                <option value="7">6th Generation</option>
               </select>
             </div>
 
@@ -344,10 +345,10 @@
               <div class="subbuilder-box">
                 <div class="children-builder-head">
                   <div>
-                    <h4>Wife / Husband / Partners (1st Wife, 2nd Wife, etc.)</h4>
-                    <p class="muted">Supports single spouse or 1st &amp; 2nd wife/husband. With 2+ partners, you can tag each child's mother/father below.</p>
+                    <h4>Spouse / Partner (Wife, Husband, 1st/2nd, Ex-Wife/Ex-Husband, etc.)</h4>
+                    <p class="muted">Select Wife, Husband, 1st/2nd Wife or Husband, Ex-Wife/Ex-Husband, Late Spouse, or Co-Parent. When needed, you can tag each child's parent below.</p>
                   </div>
-                  <button type="button" class="btn btn-outline btn-sm" id="addSpouseRowBtn">+ Add 2nd Wife / Husband</button>
+                  <button type="button" class="btn btn-outline btn-sm" id="addSpouseRowBtn">+ Add Spouse / Ex-Spouse</button>
                 </div>
                 <div id="spousesRowsContainer" class="children-rows"></div>
               </div>
@@ -638,6 +639,6 @@
   <!-- Dedicated Aesthetic Print Book Target (Only visible during Export / PDF Print) -->
   <div id="keepsakePrintBook" aria-hidden="true"></div>
 
-  <script src="./app.js?v=20"></script>
+  <script src="./app.js?v=22"></script>
 </body>
 </html>

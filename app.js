@@ -140,10 +140,23 @@ function markDeleted(id) {
   state.data.meta.deletedIds[id] = Date.now();
 }
 
-function ordinalGen(n) {
+/* Level 1 = Root (Founding Ancestors), Level 2 = 1st Generation, Level 3 = 2nd Generation, etc. */
+function ordinalGen(level) {
+  const lvl = Number(level) || 1;
+  if (lvl <= 1) return 'Root';
+  const genNum = lvl - 1;
   const s = ['th', 'st', 'nd', 'rd'];
-  const v = n % 100;
-  return n + (s[(v - 20) % 10] || s[v] || s[0]) + ' Generation';
+  const v = genNum % 100;
+  return genNum + (s[(v - 20) % 10] || s[v] || s[0]) + ' Generation';
+}
+
+function shortGenTag(level) {
+  const lvl = Number(level) || 1;
+  if (lvl <= 1) return 'Root';
+  const genNum = lvl - 1;
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = genNum % 100;
+  return genNum + (s[(v - 20) % 10] || s[v] || s[0]) + ' Gen';
 }
 
 function getHousehold(id) {
@@ -850,7 +863,11 @@ function renderSummaryAndOrigin() {
   document.getElementById('albumHomeland').textContent = origin.homeland || '';
   document.getElementById('albumSummary').textContent = origin.summary || '';
 
-  const gens = new Set(households.map((h) => Number(h.generation) || 1));
+  const descendantGens = new Set(
+    households
+      .filter((h) => (Number(h.generation) || 1) >= 2)
+      .map((h) => (Number(h.generation) || 1) - 1)
+  );
   let newbornCount = 0;
   let deceasedCount = 0;
 
@@ -867,7 +884,7 @@ function renderSummaryAndOrigin() {
 
   const hhPhotosTotal = households.reduce((sum, h) => sum + (h.gallery?.length || 0), 0);
   document.getElementById('statHouseholds').textContent = households.length;
-  document.getElementById('statGenerations').textContent = gens.size;
+  document.getElementById('statGenerations').textContent = descendantGens.size;
   document.getElementById('statNewborns').textContent = newbornCount;
   document.getElementById('statDeceased').textContent = deceasedCount;
   document.getElementById('statPhotos').textContent = (photos || []).length + hhPhotosTotal;
@@ -928,8 +945,9 @@ function renderAlbumHouseholds() {
     .sort((a, b) => a - b)
     .map((gen) => {
       const list = grouped.get(gen);
+      const sectionGenHeading = gen <= 1 ? 'Root (Founding Household)' : ordinalGen(gen);
       return `<div class="gen-block">
-        <div class="gen-title">${ordinalGen(gen)} &middot; ${list.length} ${list.length === 1 ? 'Household' : 'Households'}</div>
+        <div class="gen-title">${sectionGenHeading} &middot; ${list.length} ${list.length === 1 ? 'Household' : 'Households'}</div>
         <div class="households-grid">
           ${list
             .map((h) => {
@@ -1245,10 +1263,10 @@ function populateDropdowns() {
   const prevParent = parentSel.value;
   const editingId = document.getElementById('hhEditId').value;
   parentSel.innerHTML =
-    `<option value="">— Root / 1st Generation Household —</option>` +
+    `<option value="">— Founding Root (No Parent Household) —</option>` +
     sorted
       .filter((h) => h.id !== editingId)
-      .map((h) => `<option value="${escapeHtml(h.id)}">[Gen ${h.generation || 1}] ${escapeHtml(h.householdName)}</option>`)
+      .map((h) => `<option value="${escapeHtml(h.id)}">[${shortGenTag(h.generation || 1)}] ${escapeHtml(h.householdName)}</option>`)
       .join('');
   if (prevParent && Array.from(parentSel.options).some((o) => o.value === prevParent)) parentSel.value = prevParent;
 
@@ -1410,31 +1428,83 @@ function bindNavigation() {
   });
 }
 
-/* ==================== TOOL 1: ADD / EDIT HOUSEHOLD (WITH MULTI-SPOUSE & CHILDREN) ==================== */
-function getFormSpouseLabels() {
+/* ==================== TOOL 1: ADD / EDIT HOUSEHOLD (WITH MULTI-SPOUSE, EX-SPOUSE & CHILDREN) ==================== */
+const EX_OR_SEPARATE_ROLES = new Set([
+  'Ex-Wife',
+  'Ex-Husband',
+  'Ex-Partner',
+  'Former Wife',
+  'Former Husband',
+  'Mother of Child',
+  'Father of Child',
+  'Co-Parent'
+]);
+
+function getFormSpouseEntries() {
   const list = [];
   document.querySelectorAll('#spousesRowsContainer .spouse-row').forEach((row) => {
     const name = row.querySelector('.spouse-name-input').value.trim();
     const role = row.querySelector('.spouse-role-select').value;
-    if (name) list.push(role && role !== 'Partner' ? `${name} (${role})` : name);
+    const spouseId = row.dataset.spouseId || '';
+    if (name) {
+      const label = role && role !== 'Partner' ? `${name} (${role})` : name;
+      list.push({ spouseId, name, role, label });
+    }
   });
   return list;
 }
 
 function refreshChildUnionDropdowns() {
-  const labels = getFormSpouseLabels();
-  const showUnion = labels.length >= 2;
+  const entries = getFormSpouseEntries();
+  const hasSavedUnions = Array.from(
+    document.querySelectorAll('#childrenRowsContainer .child-union-select')
+  ).some((sel) => Boolean(sel.dataset.savedUnion || sel.value));
+
+  const showUnion =
+    entries.length >= 2 ||
+    entries.some((e) => EX_OR_SEPARATE_ROLES.has(e.role)) ||
+    hasSavedUnions;
 
   document.querySelectorAll('#childrenRowsContainer .child-row').forEach((row) => {
     row.classList.toggle('single-union', !showUnion);
     const sel = row.querySelector('.child-union-select');
     sel.classList.toggle('hidden', !showUnion);
-    const prev = sel.dataset.savedUnion || sel.value || '';
+
+    const prevText = sel.dataset.savedUnion || sel.value || '';
+    let trackedSpouseId = sel.dataset.selectedSpouseId || '';
+
+    // Match saved union string back to a spouse row ID (even if role changed later!)
+    if (!trackedSpouseId && prevText) {
+      const prevBaseName = normKey(prevText.replace(/\s*\([^)]*\)\s*$/, ''));
+      const matched =
+        entries.find((e) => e.label === prevText) ||
+        entries.find((e) => normKey(e.name) === prevBaseName);
+      if (matched) trackedSpouseId = matched.spouseId;
+    }
+
+    const otherSelected = prevText === 'Other / Previous Relationship';
     sel.innerHTML =
       `<option value="">— Select Parent / Union —</option>` +
-      labels.map((lbl) => `<option value="${escapeHtml(lbl)}">With ${escapeHtml(lbl)}</option>`).join('');
-    if (prev && Array.from(sel.options).some((o) => o.value === prev)) {
-      sel.value = prev;
+      entries
+        .map(
+          (e) =>
+            `<option value="${escapeHtml(e.label)}" data-spouse-id="${escapeHtml(e.spouseId)}">With ${escapeHtml(e.label)}</option>`
+        )
+        .join('') +
+      `<option value="Other / Previous Relationship">With Other / Previous Relationship</option>`;
+
+    if (trackedSpouseId) {
+      const byIdEntry = entries.find((e) => e.spouseId === trackedSpouseId);
+      if (byIdEntry) {
+        sel.value = byIdEntry.label;
+        sel.dataset.selectedSpouseId = trackedSpouseId;
+      } else {
+        delete sel.dataset.selectedSpouseId;
+      }
+    } else if (otherSelected) {
+      sel.value = 'Other / Previous Relationship';
+    } else if (prevText && Array.from(sel.options).some((o) => o.value === prevText)) {
+      sel.value = prevText;
     }
     delete sel.dataset.savedUnion;
   });
@@ -1460,10 +1530,24 @@ function setPortraitMode(mode) {
   });
 }
 
+function getSmartNextSpouseRole() {
+  const rows = Array.from(document.querySelectorAll('#spousesRowsContainer .spouse-row'));
+  if (!rows.length) return 'Partner';
+  const lastRole = rows[rows.length - 1].querySelector('.spouse-role-select')?.value || 'Partner';
+  if (lastRole === '1st Wife' || lastRole === 'Wife') return '2nd Wife';
+  if (lastRole === '2nd Wife') return '3rd Wife';
+  if (lastRole === '3rd Wife') return '4th Wife';
+  if (lastRole === '1st Husband' || lastRole === 'Husband') return '2nd Husband';
+  if (lastRole === '2nd Husband') return '3rd Husband';
+  if (lastRole === 'Ex-Wife' || lastRole === 'Former Wife' || lastRole === 'Late Wife') return 'Wife';
+  if (lastRole === 'Ex-Husband' || lastRole === 'Former Husband' || lastRole === 'Late Husband') return 'Husband';
+  return '2nd Spouse';
+}
+
 function addSpouseRow(name = '', role = 'Partner', status = 'living', id = '', photo = '') {
   const container = document.getElementById('spousesRowsContainer');
   const existingCount = container.querySelectorAll('.spouse-row').length;
-  const autoRole = role === 'Partner' && existingCount >= 1 ? (existingCount === 1 ? '2nd Spouse' : 'Partner') : role;
+  const autoRole = role === 'Partner' && existingCount >= 1 ? getSmartNextSpouseRole() : role;
   const isInd = state.portraitMode === 'individual';
 
   const row = document.createElement('div');
@@ -1472,6 +1556,9 @@ function addSpouseRow(name = '', role = 'Partner', status = 'living', id = '', p
   row.dataset.spousePhoto = photo || '';
 
   const previewSrc = photo || getPersonCameoUri(name || 'S', status);
+  const opt = (val, text) =>
+    `<option value="${escapeHtml(val)}" ${autoRole === val ? 'selected' : ''}>${escapeHtml(text)}</option>`;
+
   row.innerHTML = `
     <div class="mini-avatar-upload individual-photo-slot ${isInd ? '' : 'hidden'}">
       <img class="mini-avatar-img spouse-photo-preview" src="${previewSrc}" alt="Partner portrait" />
@@ -1481,15 +1568,37 @@ function addSpouseRow(name = '', role = 'Partner', status = 'living', id = '', p
       </label>
       <button type="button" class="btn btn-ghost btn-sm danger clear-spouse-photo-btn ${photo ? '' : 'hidden'}" title="Remove photo">&times;</button>
     </div>
-    <input type="text" class="input input-sm spouse-name-input" maxlength="70" placeholder="Wife / Husband / Partner name" value="${escapeHtml(name)}" />
-    <select class="input input-sm spouse-role-select" aria-label="Partner role">
-      <option value="Partner" ${autoRole === 'Partner' ? 'selected' : ''}>Wife / Husband</option>
-      <option value="1st Wife" ${autoRole === '1st Wife' ? 'selected' : ''}>1st Wife</option>
-      <option value="2nd Wife" ${autoRole === '2nd Wife' ? 'selected' : ''}>2nd Wife</option>
-      <option value="3rd Wife" ${autoRole === '3rd Wife' ? 'selected' : ''}>3rd Wife</option>
-      <option value="1st Husband" ${autoRole === '1st Husband' ? 'selected' : ''}>1st Husband</option>
-      <option value="2nd Husband" ${autoRole === '2nd Husband' ? 'selected' : ''}>2nd Husband</option>
-      <option value="2nd Spouse" ${autoRole === '2nd Spouse' ? 'selected' : ''}>2nd Partner / Spouse</option>
+    <input type="text" class="input input-sm spouse-name-input" maxlength="70" placeholder="Spouse / Ex-Spouse / Partner full name" value="${escapeHtml(name)}" />
+    <select class="input input-sm spouse-role-select" aria-label="Relationship role">
+      <optgroup label="Current / Primary">
+        ${opt('Partner', 'Spouse / Partner')}
+        ${opt('Wife', 'Wife')}
+        ${opt('Husband', 'Husband')}
+      </optgroup>
+      <optgroup label="1st / 2nd / 3rd Marriage">
+        ${opt('1st Wife', '1st Wife')}
+        ${opt('2nd Wife', '2nd Wife')}
+        ${opt('3rd Wife', '3rd Wife')}
+        ${opt('4th Wife', '4th Wife')}
+        ${opt('1st Husband', '1st Husband')}
+        ${opt('2nd Husband', '2nd Husband')}
+        ${opt('3rd Husband', '3rd Husband')}
+        ${opt('2nd Spouse', '2nd Partner / Spouse')}
+      </optgroup>
+      <optgroup label="Former / Ex / Late">
+        ${opt('Ex-Wife', 'Ex-Wife')}
+        ${opt('Ex-Husband', 'Ex-Husband')}
+        ${opt('Ex-Partner', 'Ex-Partner')}
+        ${opt('Former Wife', 'Former Wife')}
+        ${opt('Former Husband', 'Former Husband')}
+        ${opt('Late Wife', 'Late Wife')}
+        ${opt('Late Husband', 'Late Husband')}
+      </optgroup>
+      <optgroup label="Co-Parent / Unmarried">
+        ${opt('Mother of Child', 'Mother of Child')}
+        ${opt('Father of Child', 'Father of Child')}
+        ${opt('Co-Parent', 'Co-Parent')}
+      </optgroup>
     </select>
     <select class="input input-sm spouse-status-select" aria-label="Partner status">
       <option value="living" ${status === 'living' ? 'selected' : ''}>Living</option>
@@ -1514,7 +1623,14 @@ function addSpouseRow(name = '', role = 'Partner', status = 'living', id = '', p
     refreshChildUnionDropdowns();
   });
   statusSel.addEventListener('change', syncFallbackAvatar);
-  row.querySelector('.spouse-role-select').addEventListener('change', refreshChildUnionDropdowns);
+  row.querySelector('.spouse-role-select').addEventListener('change', (ev) => {
+    // Auto-select Deceased if user picks Late Wife / Late Husband
+    if ((ev.target.value === 'Late Wife' || ev.target.value === 'Late Husband') && statusSel.value !== 'deceased') {
+      statusSel.value = 'deceased';
+      syncFallbackAvatar();
+    }
+    refreshChildUnionDropdowns();
+  });
 
   row.querySelector('.spouse-photo-input').addEventListener('change', async (e) => {
     const file = e.target.files[0];
@@ -1559,6 +1675,15 @@ function addChildRow(name = '', status = 'living', id = '', unionLabel = '') {
     </select>
     <button type="button" class="btn btn-ghost btn-sm danger remove-child-btn" aria-label="Remove child">&times;</button>
   `;
+  const unionSel = row.querySelector('.child-union-select');
+  unionSel.addEventListener('change', () => {
+    const selectedOpt = unionSel.options[unionSel.selectedIndex];
+    if (selectedOpt?.dataset?.spouseId) {
+      unionSel.dataset.selectedSpouseId = selectedOpt.dataset.spouseId;
+    } else {
+      delete unionSel.dataset.selectedSpouseId;
+    }
+  });
   row.querySelector('.remove-child-btn').onclick = () => row.remove();
   container.appendChild(row);
   refreshChildUnionDropdowns();
@@ -1677,15 +1802,22 @@ function bindHouseholdForm() {
   };
 
   document.getElementById('addSpouseRowBtn').onclick = () => {
-    addSpouseRow('', '2nd Spouse', 'living', '', '');
+    // If there is currently 1 spouse with generic 'Wife' or 'Husband', auto-upgrade Row 1 to '1st Wife' / '1st Husband' when adding a 2nd!
+    const existingRows = document.querySelectorAll('#spousesRowsContainer .spouse-row');
+    if (existingRows.length === 1) {
+      const firstSel = existingRows[0].querySelector('.spouse-role-select');
+      if (firstSel?.value === 'Wife') firstSel.value = '1st Wife';
+      else if (firstSel?.value === 'Husband') firstSel.value = '1st Husband';
+    }
+    addSpouseRow('', getSmartNextSpouseRole(), 'living', '', '');
   };
   document.getElementById('addChildRowBtn').onclick = () => addChildRow();
 
-  // Auto-calculate Generation when Parent Household is chosen
+  // Auto-calculate Generation when Parent Household is chosen (Root=1 -> 1st Gen=2 -> 2nd Gen=3...)
   document.getElementById('hhParentSelect').addEventListener('change', (e) => {
     const parent = getHousehold(e.target.value);
     document.getElementById('hhGenerationSelect').value = parent
-      ? String(Math.min(6, (Number(parent.generation) || 1) + 1))
+      ? String(Math.min(7, (Number(parent.generation) || 1) + 1))
       : '1';
   });
 
@@ -1831,7 +1963,8 @@ function bindHouseholdForm() {
     document.querySelectorAll('#childrenRowsContainer .child-row').forEach((row) => {
       const cName = row.querySelector('.child-name-input').value.trim();
       const cStatus = row.querySelector('.child-status-select').value;
-      const cUnion = spouses.length >= 2 ? row.querySelector('.child-union-select').value : '';
+      const unionSelEl = row.querySelector('.child-union-select');
+      const cUnion = unionSelEl && !unionSelEl.classList.contains('hidden') ? unionSelEl.value : '';
       if (!cName) return;
       const key = normKey(cName);
       if (seenChildNames.has(key)) return;
@@ -1940,7 +2073,7 @@ function startHouseholdFromChild(parentHhId, childName = '', childStatus = 'livi
   populateDropdowns();
 
   document.getElementById('hhParentSelect').value = parentHhId;
-  document.getElementById('hhGenerationSelect').value = String(Math.min(6, (Number(parentHh?.generation) || 1) + 1));
+  document.getElementById('hhGenerationSelect').value = String(Math.min(7, (Number(parentHh?.generation) || 1) + 1));
 
   if (childName) {
     document.getElementById('hhHeadName').value = childName;
@@ -2576,7 +2709,11 @@ function buildKeepsakeAlbumHtml() {
   const sortedHouseholds = [...(households || [])].sort(
     (a, b) => (Number(a.generation) || 1) - (Number(b.generation) || 1)
   );
-  const gensCount = new Set(sortedHouseholds.map((h) => Number(h.generation) || 1)).size;
+  const gensCount = new Set(
+    sortedHouseholds
+      .filter((h) => (Number(h.generation) || 1) >= 2)
+      .map((h) => (Number(h.generation) || 1) - 1)
+  ).size;
 
   const ornamentSvg = `<svg class="ks-ornament-svg" viewBox="0 0 200 42" fill="none" aria-hidden="true">
     <path d="M18 21H76M124 21H182" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
@@ -2620,7 +2757,11 @@ function buildKeepsakeAlbumHtml() {
           <div class="ks-divider-diamond">&#10022;</div>
           ${origin.summary ? `<p class="ks-cover-story">&ldquo;${escapeHtml(origin.summary)}&rdquo;</p>` : ''}
           ${crestEmblemSvg}
-          <div class="ks-cover-Ribbon">${sortedHouseholds.length} ${sortedHouseholds.length === 1 ? 'Household' : 'Households'} &middot; ${gensCount} ${gensCount === 1 ? 'Generation' : 'Generations'}</div>
+          <div class="ks-cover-Ribbon">${sortedHouseholds.length} ${sortedHouseholds.length === 1 ? 'Household' : 'Households'} &middot; ${
+            gensCount > 0
+              ? `Root &amp; ${gensCount} ${gensCount === 1 ? 'Generation' : 'Generations'}`
+              : 'Founding Root'
+          }</div>
         </div>`,
         origin.homeland || 'Prepared by Luise Yambao (2026)'
       )
@@ -2853,16 +2994,16 @@ function buildKeepsakeAlbumHtml() {
         )
       );
     } else {
-      // Sheet A: Founding 1st & 2nd Generation Overview
+      // Sheet A: Founding Root & 1st Generation Overview
       const overviewSet = sortedHouseholds.filter((h) => (Number(h.generation) || 1) <= 2);
       if (overviewSet.length) {
         sheets.push(
           wrapSheet(
             `
             <div class="ks-page-header">
-              <span class="ks-script-overline">Founding Roots &amp; Branches</span>
+              <span class="ks-script-overline">Founding Root &amp; First Generation</span>
               <h2>Family Lineage Overview</h2>
-              <p>1st &amp; 2nd Generation Households</p>
+              <p>Founding Root &amp; 1st Generation Households</p>
             </div>
             <div class="ks-tree-wrap">
               <div class="ks-tree-sizer">
