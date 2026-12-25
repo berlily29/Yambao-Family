@@ -1,0 +1,1694 @@
+/* ==========================================================================
+   Family-Friendly Household Album, Portraits, Lineage Tree & Photo Gallery
+   - Managed per Household (Portrait + Couple + Children + Generation)
+   - Easy Newborn & Deceased tracking
+   - JSON Share & Duplicate-Safe Merge ONLY (no database, no accidental reset)
+   ========================================================================== */
+
+const STORAGE_KEY = 'family_households_album_v6';
+
+const FALLBACK_DATA = {
+  meta: { version: 6, updatedAt: '2026-12-25T14:50:00.000Z' },
+  origin: {
+    familyName: 'Consolacion Jurado & Florencio Yambao Sr. Family Album',
+    homeland: 'Prepared by Luise Yambao (2026)',
+    summary: 'Our shared family album and lineage tree honoring the generations of Consolacion Jurado and Florencio Yambao Sr.',
+    introHeading: 'Introduction & Family Dedication',
+    introBody:
+      'This family album is lovingly dedicated to the memory and legacy of Consolacion Jurado and Florencio Yambao Sr. Through these pages, we gather our households, generations, portraits, newborn blessings, and cherished memories so that every branch of our family remains connected across time and distance.\n\nMay future generations look back at these pages and always know where they came from, who walked before them, and the family love that binds us all together.',
+    introSignoff: 'Prepared by Luise Yambao (2026)'
+  },
+  households: [],
+  photos: []
+};
+
+const state = {
+  data: null,
+  activeView: 'album',
+  scrapbookMode: 'spread',
+  scrapbookSpreadIndex: 0,
+  treeZoom: 1,
+  pendingPortrait: '',
+  lightboxIndex: 0,
+  undoStack: [],
+  lastSaveAt: 0
+};
+
+/* ==================== HELPERS & SAFEGUARDS ==================== */
+function escapeXml(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function escapeHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s == null ? '' : String(s);
+  return d.innerHTML;
+}
+
+function normKey(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function hasSpam(...fields) {
+  const joined = fields.map((f) => String(f || '')).join(' ');
+  return /(https?:\/\/|www\.[a-z0-9-]+\.[a-z]{2,}|<script\b|\b(casino|viagra|airdrop|crypto\s*giveaway|telegram\s*channel)\b)/i.test(joined);
+}
+
+function checkAntiSpam(honeypotId, ...textFields) {
+  if (honeypotId) {
+    const hp = document.getElementById(honeypotId);
+    if (hp && hp.value.trim() !== '') return false;
+  }
+  const now = Date.now();
+  if (now - state.lastSaveAt < 1200) {
+    showToast('Please wait a moment before saving again.');
+    return false;
+  }
+  if (hasSpam(...textFields)) {
+    showToast('Links and promotional spam are not allowed.');
+    return false;
+  }
+  state.lastSaveAt = now;
+  return true;
+}
+
+function photoFingerprint(src) {
+  const s = String(src || '');
+  if (!s) return '';
+  const mid = Math.floor(s.length / 2);
+  return `${s.length}:${s.slice(0, 40)}:${s.slice(mid, mid + 40)}:${s.slice(-40)}`;
+}
+
+function pushUndo() {
+  state.undoStack.push(JSON.stringify(state.data));
+  if (state.undoStack.length > 10) state.undoStack.shift();
+  document.getElementById('undoBtn').classList.toggle('hidden', state.undoStack.length === 0);
+}
+
+function undoLast() {
+  if (!state.undoStack.length) return;
+  state.data = JSON.parse(state.undoStack.pop());
+  saveLocal();
+  renderAll();
+  document.getElementById('undoBtn').classList.toggle('hidden', state.undoStack.length === 0);
+  showToast('Undid last change.');
+}
+
+function ordinalGen(n) {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]) + ' Generation';
+}
+
+function getHousehold(id) {
+  return (state.data.households || []).find((h) => h.id === id) || null;
+}
+
+/* Normalize spouses array (supports 1st wife/husband, 2nd wife/husband, etc., plus legacy single `spouse`) */
+function getSpouses(hh) {
+  if (!hh) return [];
+  if (Array.isArray(hh.spouses)) {
+    return hh.spouses.filter((s) => s && s.name);
+  }
+  if (hh.spouse?.name) {
+    return [{ id: 'sp-1', name: hh.spouse.name, role: 'Partner', status: hh.spouse.status || 'living' }];
+  }
+  return [];
+}
+
+/* Illustrated placeholder portrait when a household hasn't uploaded a family photo yet */
+function getHouseholdPortraitUri(hh) {
+  if (hh.familyPortrait) return hh.familyPortrait;
+  const spouses = getSpouses(hh);
+  const peopleCount = 1 + spouses.length + (hh.children?.length || 0);
+  const title = hh.householdName || `${hh.head?.name || 'Family'} Household`;
+  const sub = `${ordinalGen(Number(hh.generation) || 1)} · ${peopleCount} ${peopleCount === 1 ? 'member' : 'members'}`;
+  const palettes = [
+    ['#e4f1eb', '#c8e2d6', '#255f49'],
+    ['#fdf2dc', '#f5deb2', '#8c5406'],
+    ['#e8eef7', '#cddaf0', '#2d4b73'],
+    ['#f3ebf5', '#dfd0e6', '#5a3d6b']
+  ];
+  const [c1, c2, fg] = palettes[(Number(hh.generation) || 1) % palettes.length];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs>
+    <rect width="640" height="360" fill="url(#g)"/>
+    <circle cx="275" cy="130" r="34" fill="${fg}" opacity="0.18"/>
+    <path d="M215 225 C225 178 325 178 335 225" fill="${fg}" opacity="0.18"/>
+    <circle cx="365" cy="136" r="30" fill="${fg}" opacity="0.14"/>
+    <path d="M312 225 C322 184 408 184 418 225" fill="${fg}" opacity="0.14"/>
+    <text x="320" y="282" text-anchor="middle" font-family="sans-serif" font-size="24" font-weight="bold" fill="#1f2421">${escapeXml(title)}</text>
+    <text x="320" y="314" text-anchor="middle" font-family="sans-serif" font-size="15" fill="#4f5954">${escapeXml(sub)}</text>
+  </svg>`;
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+}
+
+function compressImage(file, maxDim = 920, quality = 0.8) {
+  return new Promise((resolve, reject) => {
+    if (!file.type?.startsWith('image/')) return reject(new Error('Not an image'));
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const img = new Image();
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const r = Math.min(maxDim / width, maxDim / height);
+          width = Math.round(width * r);
+          height = Math.round(height * r);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = reject;
+      img.src = ev.target.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function findDuplicateHousehold({ householdName, headName, spouseNames = [], excludeId = '' }) {
+  const nTitle = normKey(householdName);
+  const nHead = normKey(headName);
+  const incomingSpousesKey = spouseNames.map(normKey).filter(Boolean).sort().join('|');
+
+  return (state.data.households || []).filter((h) => {
+    if (excludeId && h.id === excludeId) return false;
+    if (nTitle && normKey(h.householdName) === nTitle) return true;
+    const existingSpousesKey = getSpouses(h).map((s) => normKey(s.name)).filter(Boolean).sort().join('|');
+    if (nHead && normKey(h.head?.name) === nHead && incomingSpousesKey === existingSpousesKey) return true;
+    return false;
+  });
+}
+
+/* Prevent circular parent household loop */
+function createsHouseholdCycle(hhId, parentHhId) {
+  if (!hhId || !parentHhId) return false;
+  if (hhId === parentHhId) return true;
+  let cur = getHousehold(parentHhId);
+  const guard = new Set();
+  while (cur && !guard.has(cur.id)) {
+    guard.add(cur.id);
+    if (cur.parentHouseholdId === hhId) return true;
+    cur = cur.parentHouseholdId ? getHousehold(cur.parentHouseholdId) : null;
+  }
+  return false;
+}
+
+/* ==================== INITIALIZE ==================== */
+document.addEventListener('DOMContentLoaded', async () => {
+  await loadData();
+  bindNavigation();
+  bindHouseholdForm();
+  bindQuickStatusTool();
+  bindGalleryTool();
+  bindOriginForm();
+  bindTreeViewport();
+  bindModals();
+  renderAll();
+});
+
+async function loadData() {
+  let fileData = null;
+  try {
+    const res = await fetch('./data/family-data.json', { cache: 'no-store' });
+    if (res.ok) fileData = await res.json();
+  } catch (_) {}
+
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved) {
+    try { state.data = JSON.parse(saved); } catch (_) { state.data = null; }
+  }
+
+  if (!state.data || !Array.isArray(state.data.households)) {
+    state.data = fileData && Array.isArray(fileData.households) ? fileData : structuredClone(FALLBACK_DATA);
+    saveLocal();
+  } else if (fileData && Array.isArray(fileData.households) && (fileData.households.length || (fileData.photos || []).length)) {
+    // Sync any newly committed households/photos from GitHub's family-data.json into local browser storage
+    mergeIncomingJson(fileData, false);
+    saveLocal();
+  }
+  state.data.photos = state.data.photos || [];
+}
+
+function saveLocal() {
+  state.data.meta = state.data.meta || {};
+  state.data.meta.updatedAt = new Date().toISOString();
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data));
+  } catch (_) {
+    showToast('Browser storage is full — please download your family-data.json backup.');
+  }
+}
+
+/* ==================== RENDER EVERYTHING ==================== */
+function renderAll() {
+  renderSummaryAndOrigin();
+  renderAlbumHouseholds();
+  renderGallery();
+  renderTree();
+  populateDropdowns();
+  renderQuickStatusPeople();
+  renderManagePhotosList();
+}
+
+function renderSummaryAndOrigin() {
+  const { origin, households, photos } = state.data;
+  document.getElementById('headerFamilyName').textContent = origin.familyName || 'Family Album';
+  document.getElementById('headerHomeland').textContent = origin.homeland || '';
+  document.getElementById('albumTitle').textContent = origin.familyName || 'Family Album';
+  document.getElementById('albumHomeland').textContent = origin.homeland || '';
+  document.getElementById('albumSummary').textContent = origin.summary || '';
+
+  const gens = new Set(households.map((h) => Number(h.generation) || 1));
+  let newbornCount = 0;
+  let deceasedCount = 0;
+
+  households.forEach((h) => {
+    if (h.head?.name && h.head.status === 'deceased') deceasedCount++;
+    getSpouses(h).forEach((s) => {
+      if (s.status === 'deceased') deceasedCount++;
+    });
+    (h.children || []).forEach((c) => {
+      if (c.status === 'newborn') newbornCount++;
+      if (c.status === 'deceased') deceasedCount++;
+    });
+  });
+
+  document.getElementById('statHouseholds').textContent = households.length;
+  document.getElementById('statGenerations').textContent = gens.size;
+  document.getElementById('statNewborns').textContent = newbornCount;
+  document.getElementById('statDeceased').textContent = deceasedCount;
+  document.getElementById('statPhotos').textContent = (photos || []).length;
+}
+
+function statusBadgeHtml(status) {
+  if (status === 'newborn') return `<span class="badge badge-newborn">&#10024; Newborn</span>`;
+  if (status === 'deceased') return `<span class="badge badge-deceased">Deceased</span>`;
+  return `<span class="badge badge-living">Living</span>`;
+}
+
+function renderAlbumHouseholds() {
+  const q = (document.getElementById('householdSearchInput').value || '').trim().toLowerCase();
+  const filter = document.getElementById('householdFilterSelect').value;
+  const container = document.getElementById('householdsByGenContainer');
+
+  const filtered = (state.data.households || []).filter((h) => {
+    const spouses = getSpouses(h);
+    const hasNb = (h.children || []).some((c) => c.status === 'newborn');
+    const hasDec =
+      h.head?.status === 'deceased' ||
+      spouses.some((s) => s.status === 'deceased') ||
+      (h.children || []).some((c) => c.status === 'deceased');
+
+    if (filter === 'newborn' && !hasNb) return false;
+    if (filter === 'deceased' && !hasDec) return false;
+
+    if (q) {
+      const hay = [
+        h.householdName,
+        h.head?.name,
+        ...spouses.map((s) => s.name),
+        h.note,
+        ...(h.children || []).map((c) => c.name)
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (!filtered.length) {
+    container.innerHTML = `<div class="empty-state">No households match your filter yet. Click <strong>+ Add Household</strong> to add one!</div>`;
+    return;
+  }
+
+  const grouped = new Map();
+  filtered.forEach((h) => {
+    const g = Number(h.generation) || 1;
+    if (!grouped.has(g)) grouped.set(g, []);
+    grouped.get(g).push(h);
+  });
+
+  container.innerHTML = Array.from(grouped.keys())
+    .sort((a, b) => a - b)
+    .map((gen) => {
+      const list = grouped.get(gen);
+      return `<div class="gen-block">
+        <div class="gen-title">${ordinalGen(gen)} &middot; ${list.length} ${list.length === 1 ? 'Household' : 'Households'}</div>
+        <div class="households-grid">
+          ${list
+            .map((h) => {
+              const parentHh = h.parentHouseholdId ? getHousehold(h.parentHouseholdId) : null;
+              const kids = h.children || [];
+              return `<div class="hh-card" data-hh-id="${escapeHtml(h.id)}">
+                <div class="hh-portrait-wrap">
+                  <img src="${getHouseholdPortraitUri(h)}" alt="${escapeHtml(h.householdName)}" loading="lazy" />
+                  <span class="hh-gen-tag">${ordinalGen(Number(h.generation) || 1)}</span>
+                </div>
+                <div class="hh-body">
+                  <div>
+                    <div class="hh-title">${escapeHtml(h.householdName)}</div>
+                    ${parentHh ? `<div class="hh-parent-link">From: ${escapeHtml(parentHh.householdName)}</div>` : ''}
+                  </div>
+
+                  <div class="hh-parents-box">
+                    <div class="person-line ${h.head?.status === 'deceased' ? 'is-deceased' : ''}">
+                      <span>${escapeHtml(h.head?.name || '')}</span>
+                      ${statusBadgeHtml(h.head?.status || 'living')}
+                    </div>
+                    ${getSpouses(h)
+                      .map(
+                        (sp) => `<div class="person-line ${sp.status === 'deceased' ? 'is-deceased' : ''}">
+                          <span>${escapeHtml(sp.name)}${sp.role && sp.role !== 'Partner' ? ` <small class="muted">(${escapeHtml(sp.role)})</small>` : ''}</span>
+                          ${statusBadgeHtml(sp.status || 'living')}
+                        </div>`
+                      )
+                      .join('')}
+                  </div>
+
+                  <div class="hh-children-section">
+                    <span class="hh-children-label">Children (${kids.length})</span>
+                    ${
+                      kids.length
+                        ? `<div class="children-chips">
+                            ${kids
+                              .map(
+                                (c) => `<span class="child-chip status-${escapeHtml(c.status || 'living')}">
+                                  ${escapeHtml(c.name)}${c.unionLabel ? ` <small class="muted">(${escapeHtml(c.unionLabel)})</small>` : ''}
+                                  ${c.status === 'newborn' ? ' &#10024;' : c.status === 'deceased' ? ' (Deceased)' : ''}
+                                </span>`
+                              )
+                              .join('')}
+                          </div>`
+                        : `<span class="muted" style="font-size:0.78rem;">No children listed</span>`
+                    }
+                  </div>
+                </div>
+              </div>`;
+            })
+            .join('')}
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+/* ==================== MODERN SCRAPBOOK PHOTO GALLERY ==================== */
+function renderGallery() {
+  const mount = document.getElementById('photoGalleryGrid');
+  const pager = document.getElementById('scrapbookPager');
+  const photos = state.data.photos || [];
+
+  if (!photos.length) {
+    pager.classList.add('hidden');
+    mount.innerHTML = `<div class="scrapbook-board">
+      <div class="empty-state" style="background:rgba(255,255,255,0.75);">
+        No memories pinned to your scrapbook yet. Click <strong>+ Upload Photos</strong> above to add your first family snapshots!
+      </div>
+    </div>`;
+    return;
+  }
+
+  const tapeClasses = ['tape-gold', 'tape-sage', 'tape-rose', 'tape-kraft'];
+  const tiltClasses = ['tilt-1', 'tilt-2', 'tilt-3', 'tilt-4'];
+
+  const buildPolaroidCard = (ph, globalIdx, isFeatured = false) => {
+    const tape = tapeClasses[globalIdx % tapeClasses.length];
+    const tilt = tiltClasses[globalIdx % tiltClasses.length];
+    const numLabel = `#${String(globalIdx + 1).padStart(2, '0')}`;
+    return `<figure class="sb-polaroid ${tilt} ${isFeatured ? 'is-featured' : ''}" data-photo-idx="${globalIdx}">
+      <span class="sb-tape ${tape}" aria-hidden="true"></span>
+      <div class="sb-photo-wrap">
+        <img src="${ph.src}" alt="${escapeHtml(ph.caption || 'Family memory')}" loading="lazy" />
+        ${ph.year ? `<span class="sb-date-stamp">${escapeHtml(ph.year)}</span>` : ''}
+      </div>
+      <figcaption class="sb-caption-area">
+        <span class="sb-caption-text">${escapeHtml(ph.caption || 'Cherished Memory')}</span>
+        <span class="sb-index-num">${numLabel}</span>
+      </figcaption>
+    </figure>`;
+  };
+
+  if (state.scrapbookMode === 'wall') {
+    pager.classList.add('hidden');
+    mount.innerHTML = `<div class="scrapbook-board">
+      <div class="scrapbook-wall-grid">
+        ${photos.map((ph, i) => buildPolaroidCard(ph, i, false)).join('')}
+      </div>
+    </div>`;
+    return;
+  }
+
+  // Interactive Spread Mode (4 photos per open 2-page spread)
+  const perSpread = 4;
+  const totalSpreads = Math.max(1, Math.ceil(photos.length / perSpread));
+  if (state.scrapbookSpreadIndex >= totalSpreads) state.scrapbookSpreadIndex = totalSpreads - 1;
+  if (state.scrapbookSpreadIndex < 0) state.scrapbookSpreadIndex = 0;
+
+  const start = state.scrapbookSpreadIndex * perSpread;
+  const slice = photos.slice(start, start + perSpread);
+
+  mount.innerHTML = `<div class="scrapbook-board is-spread">
+    <div class="scrapbook-spread-grid">
+      ${slice.map((ph, localIdx) => buildPolaroidCard(ph, start + localIdx, slice.length === 1)).join('')}
+    </div>
+  </div>`;
+
+  pager.classList.toggle('hidden', totalSpreads <= 1);
+  document.getElementById('sbPageIndicator').textContent = `Spread ${state.scrapbookSpreadIndex + 1} of ${totalSpreads} (${photos.length} photos)`;
+  document.getElementById('sbPrevPageBtn').disabled = state.scrapbookSpreadIndex === 0;
+  document.getElementById('sbNextPageBtn').disabled = state.scrapbookSpreadIndex >= totalSpreads - 1;
+}
+
+function renderManagePhotosList() {
+  const list = document.getElementById('managePhotosList');
+  const photos = state.data.photos || [];
+  if (!photos.length) {
+    list.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">No photos uploaded yet.</div>`;
+    return;
+  }
+
+  list.innerHTML = photos
+    .map(
+      (ph, idx) => `<div class="manage-photo-card">
+        <img src="${ph.src}" alt="${escapeHtml(ph.caption || 'Photo')}" />
+        <div class="manage-photo-bar">
+          <span title="${escapeHtml(ph.caption || '')}">${escapeHtml(ph.caption || ph.year || 'Photo')}</span>
+          <button type="button" class="btn btn-ghost btn-sm danger" data-del-photo="${idx}">Delete</button>
+        </div>
+      </div>`
+    )
+    .join('');
+}
+
+/* ==================== HOUSEHOLD FAMILY TREE ==================== */
+function renderTree() {
+  const canvas = document.getElementById('treeCanvas');
+  const households = state.data.households || [];
+  if (!households.length) {
+    canvas.innerHTML = `<div class="empty-state">No households yet. Click <strong>+ Add Household</strong> to start the family tree!</div>`;
+    return;
+  }
+
+  const byId = new Map(households.map((h) => [h.id, h]));
+  const roots = households.filter((h) => !h.parentHouseholdId || !byId.has(h.parentHouseholdId));
+  const visited = new Set();
+
+  function buildSubtree(hh) {
+    if (visited.has(hh.id)) return '';
+    visited.add(hh.id);
+
+    const childHouseholds = households.filter((c) => !visited.has(c.id) && c.parentHouseholdId === hh.id);
+    const kids = hh.children || [];
+
+    const spouses = getSpouses(hh);
+    const headLabel = `${escapeHtml(hh.head?.name || '')}${hh.head?.status === 'deceased' ? ' (Deceased)' : ''}`;
+    const spousesHtml = spouses
+      .map(
+        (sp) =>
+          `<span>&amp; ${escapeHtml(sp.name)}${sp.role && sp.role !== 'Partner' ? ` (${escapeHtml(sp.role)})` : ''}${sp.status === 'deceased' ? ' (Deceased)' : ''}</span>`
+      )
+      .join('');
+
+    return `<li class="tree-li">
+      <div class="tree-hh-node" data-hh-id="${escapeHtml(hh.id)}" role="button" tabindex="0">
+        <div class="tree-hh-photo">
+          <img src="${getHouseholdPortraitUri(hh)}" alt="${escapeHtml(hh.householdName)}" />
+          <span class="tree-hh-gen">Gen ${Number(hh.generation) || 1}</span>
+        </div>
+        <div class="tree-hh-info">
+          <div class="tree-hh-title">${escapeHtml(hh.householdName)}</div>
+          <div class="tree-hh-couple">
+            <span>${headLabel}</span>
+            ${spousesHtml}
+          </div>
+          ${
+            kids.length
+              ? `<div class="tree-hh-kids">
+                  ${kids
+                    .map(
+                      (k) => `<span class="mini-kid status-${escapeHtml(k.status || 'living')}">
+                        ${escapeHtml(k.name)}${k.status === 'newborn' ? ' &#10024;' : k.status === 'deceased' ? ' †' : ''}
+                      </span>`
+                    )
+                    .join('')}
+                </div>`
+              : ''
+          }
+        </div>
+      </div>
+      ${childHouseholds.length ? `<ul class="tree-ul">${childHouseholds.map(buildSubtree).join('')}</ul>` : ''}
+    </li>`;
+  }
+
+  canvas.innerHTML = roots.map((r) => `<ul class="tree-ul tree-root">${buildSubtree(r)}</ul>`).join('');
+  applyZoom();
+}
+
+function applyZoom() {
+  document.getElementById('treeCanvas').style.transform = `scale(${state.treeZoom})`;
+  document.getElementById('zoomReadout').textContent = `${Math.round(state.treeZoom * 100)}%`;
+}
+
+/* ==================== DROPDOWNS & NAVIGATION ==================== */
+function populateDropdowns() {
+  const sorted = [...(state.data.households || [])].sort((a, b) => (Number(a.generation) || 1) - (Number(b.generation) || 1));
+
+  const parentSel = document.getElementById('hhParentSelect');
+  const prevParent = parentSel.value;
+  const editingId = document.getElementById('hhEditId').value;
+  parentSel.innerHTML =
+    `<option value="">— Root / 1st Generation Household —</option>` +
+    sorted
+      .filter((h) => h.id !== editingId)
+      .map((h) => `<option value="${escapeHtml(h.id)}">[Gen ${h.generation || 1}] ${escapeHtml(h.householdName)}</option>`)
+      .join('');
+  if (prevParent && Array.from(parentSel.options).some((o) => o.value === prevParent)) parentSel.value = prevParent;
+
+  const quickSel = document.getElementById('quickHhSelect');
+  const prevQuick = quickSel.value;
+  quickSel.innerHTML = sorted.length
+    ? sorted.map((h) => `<option value="${escapeHtml(h.id)}">${escapeHtml(h.householdName)}</option>`).join('')
+    : `<option value="">No households yet</option>`;
+  if (prevQuick && Array.from(quickSel.options).some((o) => o.value === prevQuick)) quickSel.value = prevQuick;
+
+  document.getElementById('origTitleInput').value = state.data.origin.familyName || '';
+  document.getElementById('origHomeInput').value = state.data.origin.homeland || '';
+  document.getElementById('origSummaryInput').value = state.data.origin.summary || '';
+  document.getElementById('origIntroHeadingInput').value = state.data.origin.introHeading || 'Introduction & Family Dedication';
+  document.getElementById('origIntroSignoffInput').value = state.data.origin.introSignoff || state.data.origin.homeland || '';
+  document.getElementById('origIntroBodyInput').value = state.data.origin.introBody || '';
+}
+
+function switchView(view) {
+  state.activeView = view;
+  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${view}`));
+  document.querySelectorAll('.nav-btn, .mob-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function openFillTool(toolKey) {
+  switchView('fillout');
+  document.querySelectorAll('.tool-card').forEach((c) => c.classList.toggle('active', c.dataset.tool === toolKey));
+  document.querySelectorAll('.tool-panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${toolKey}`));
+}
+
+function bindNavigation() {
+  document.getElementById('brandHomeBtn').onclick = () => switchView('album');
+  document.getElementById('undoBtn').onclick = undoLast;
+
+  document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
+  document.querySelectorAll('.tool-card').forEach((c) => c.addEventListener('click', () => openFillTool(c.dataset.tool)));
+
+  document.getElementById('householdSearchInput').addEventListener('input', renderAlbumHouseholds);
+  document.getElementById('householdFilterSelect').addEventListener('change', renderAlbumHouseholds);
+
+  // Scrapbook gallery mode switcher & spread page turner
+  document.querySelectorAll('[data-sb-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.scrapbookMode = btn.dataset.sbMode;
+      document.querySelectorAll('[data-sb-mode]').forEach((b) => b.classList.toggle('active', b === btn));
+      renderGallery();
+    });
+  });
+
+  document.getElementById('sbPrevPageBtn').addEventListener('click', () => {
+    state.scrapbookSpreadIndex = Math.max(0, state.scrapbookSpreadIndex - 1);
+    renderGallery();
+  });
+
+  document.getElementById('sbNextPageBtn').addEventListener('click', () => {
+    state.scrapbookSpreadIndex += 1;
+    renderGallery();
+  });
+
+  // Keyboard navigation when photo lightbox is open
+  document.addEventListener('keydown', (e) => {
+    const lb = document.getElementById('lightboxBackdrop');
+    if (lb.classList.contains('hidden')) return;
+    if (e.key === 'Escape') lb.classList.add('hidden');
+    if (e.key === 'ArrowLeft') document.getElementById('lightboxPrevBtn').click();
+    if (e.key === 'ArrowRight') document.getElementById('lightboxNextBtn').click();
+  });
+
+  document.addEventListener('click', (e) => {
+    const goTool = e.target.closest('[data-go-tool]');
+    if (goTool) {
+      openFillTool(goTool.dataset.goTool);
+      return;
+    }
+
+    const delPhotoBtn = e.target.closest('[data-del-photo]');
+    if (delPhotoBtn) {
+      const idx = Number(delPhotoBtn.dataset.delPhoto);
+      if (confirm('Remove this photo from the gallery?')) {
+        pushUndo();
+        state.data.photos.splice(idx, 1);
+        saveLocal();
+        renderAll();
+        showToast('Photo removed.');
+      }
+      return;
+    }
+
+    const photoCard = e.target.closest('[data-photo-idx]');
+    if (photoCard) {
+      openLightbox(Number(photoCard.dataset.photoIdx));
+      return;
+    }
+
+    const hhEl = e.target.closest('[data-hh-id]');
+    if (hhEl) {
+      openHouseholdDrawer(hhEl.dataset.hhId);
+    }
+  });
+}
+
+/* ==================== TOOL 1: ADD / EDIT HOUSEHOLD (WITH MULTI-SPOUSE & CHILDREN) ==================== */
+function getFormSpouseLabels() {
+  const list = [];
+  document.querySelectorAll('#spousesRowsContainer .spouse-row').forEach((row) => {
+    const name = row.querySelector('.spouse-name-input').value.trim();
+    const role = row.querySelector('.spouse-role-select').value;
+    if (name) list.push(role && role !== 'Partner' ? `${name} (${role})` : name);
+  });
+  return list;
+}
+
+function refreshChildUnionDropdowns() {
+  const labels = getFormSpouseLabels();
+  const showUnion = labels.length >= 2;
+
+  document.querySelectorAll('#childrenRowsContainer .child-row').forEach((row) => {
+    row.classList.toggle('single-union', !showUnion);
+    const sel = row.querySelector('.child-union-select');
+    sel.classList.toggle('hidden', !showUnion);
+    const prev = sel.dataset.savedUnion || sel.value || '';
+    sel.innerHTML =
+      `<option value="">— Select Parent / Union —</option>` +
+      labels.map((lbl) => `<option value="${escapeHtml(lbl)}">With ${escapeHtml(lbl)}</option>`).join('');
+    if (prev && Array.from(sel.options).some((o) => o.value === prev)) {
+      sel.value = prev;
+    }
+    delete sel.dataset.savedUnion;
+  });
+}
+
+function addSpouseRow(name = '', role = 'Partner', status = 'living', id = '') {
+  const container = document.getElementById('spousesRowsContainer');
+  const existingCount = container.querySelectorAll('.spouse-row').length;
+  const autoRole = role === 'Partner' && existingCount >= 1 ? (existingCount === 1 ? '2nd Spouse' : 'Partner') : role;
+
+  const row = document.createElement('div');
+  row.className = 'spouse-row';
+  row.dataset.spouseId = id || 'sp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5);
+  row.innerHTML = `
+    <input type="text" class="input input-sm spouse-name-input" maxlength="70" placeholder="Wife / Husband / Partner name" value="${escapeHtml(name)}" />
+    <select class="input input-sm spouse-role-select" aria-label="Partner role">
+      <option value="Partner" ${autoRole === 'Partner' ? 'selected' : ''}>Wife / Husband</option>
+      <option value="1st Wife" ${autoRole === '1st Wife' ? 'selected' : ''}>1st Wife</option>
+      <option value="2nd Wife" ${autoRole === '2nd Wife' ? 'selected' : ''}>2nd Wife</option>
+      <option value="3rd Wife" ${autoRole === '3rd Wife' ? 'selected' : ''}>3rd Wife</option>
+      <option value="1st Husband" ${autoRole === '1st Husband' ? 'selected' : ''}>1st Husband</option>
+      <option value="2nd Husband" ${autoRole === '2nd Husband' ? 'selected' : ''}>2nd Husband</option>
+      <option value="2nd Spouse" ${autoRole === '2nd Spouse' ? 'selected' : ''}>2nd Partner / Spouse</option>
+    </select>
+    <select class="input input-sm spouse-status-select" aria-label="Partner status">
+      <option value="living" ${status === 'living' ? 'selected' : ''}>Living</option>
+      <option value="deceased" ${status === 'deceased' ? 'selected' : ''}>Deceased</option>
+    </select>
+    <button type="button" class="btn btn-ghost btn-sm danger remove-spouse-btn" aria-label="Remove partner">&times;</button>
+  `;
+  row.querySelector('.spouse-name-input').addEventListener('input', refreshChildUnionDropdowns);
+  row.querySelector('.spouse-role-select').addEventListener('change', refreshChildUnionDropdowns);
+  row.querySelector('.remove-spouse-btn').onclick = () => {
+    row.remove();
+    refreshChildUnionDropdowns();
+  };
+  container.appendChild(row);
+  refreshChildUnionDropdowns();
+}
+
+function addChildRow(name = '', status = 'living', id = '', unionLabel = '') {
+  const container = document.getElementById('childrenRowsContainer');
+  const row = document.createElement('div');
+  row.className = 'child-row single-union';
+  row.dataset.childId = id || 'ch-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5);
+  row.innerHTML = `
+    <input type="text" class="input input-sm child-name-input" maxlength="70" placeholder="Child's full name" value="${escapeHtml(name)}" />
+    <select class="input input-sm child-union-select hidden" data-saved-union="${escapeHtml(unionLabel)}"></select>
+    <select class="input input-sm child-status-select">
+      <option value="living" ${status === 'living' ? 'selected' : ''}>Living</option>
+      <option value="newborn" ${status === 'newborn' ? 'selected' : ''}>Newborn &#10024;</option>
+      <option value="deceased" ${status === 'deceased' ? 'selected' : ''}>Deceased</option>
+    </select>
+    <button type="button" class="btn btn-ghost btn-sm danger remove-child-btn" aria-label="Remove child">&times;</button>
+  `;
+  row.querySelector('.remove-child-btn').onclick = () => row.remove();
+  container.appendChild(row);
+  refreshChildUnionDropdowns();
+}
+
+function bindHouseholdForm() {
+  addSpouseRow();
+  addChildRow();
+
+  document.getElementById('addSpouseRowBtn').onclick = () => {
+    // If the 1st row still says generic "Partner", upgrade its role hint cleanly if desired
+    addSpouseRow('', '2nd Spouse', 'living');
+  };
+  document.getElementById('addChildRowBtn').onclick = () => addChildRow();
+
+  // Auto-calculate Generation when Parent Household is chosen
+  document.getElementById('hhParentSelect').addEventListener('change', (e) => {
+    const parent = getHousehold(e.target.value);
+    document.getElementById('hhGenerationSelect').value = parent
+      ? String(Math.min(6, (Number(parent.generation) || 1) + 1))
+      : '1';
+  });
+
+  // Auto-suggest Household Name when typing Head Name
+  document.getElementById('hhHeadName').addEventListener('blur', () => {
+    const hhInput = document.getElementById('hhNameInput');
+    const head = document.getElementById('hhHeadName').value.trim();
+    if (head && !hhInput.value.trim()) {
+      hhInput.value = `${head}'s Household`;
+      checkLiveHhDuplicate();
+    }
+  });
+
+  const collectFormSpouses = () => {
+    const arr = [];
+    document.querySelectorAll('#spousesRowsContainer .spouse-row').forEach((row) => {
+      const name = row.querySelector('.spouse-name-input').value.trim();
+      const role = row.querySelector('.spouse-role-select').value;
+      const status = row.querySelector('.spouse-status-select').value;
+      if (name) arr.push({ id: row.dataset.spouseId, name, role, status });
+    });
+    return arr;
+  };
+
+  const checkLiveHhDuplicate = () => {
+    const alertBox = document.getElementById('hhDuplicateAlert');
+    const matches = findDuplicateHousehold({
+      householdName: document.getElementById('hhNameInput').value,
+      headName: document.getElementById('hhHeadName').value,
+      spouseNames: collectFormSpouses().map((s) => s.name),
+      excludeId: document.getElementById('hhEditId').value
+    });
+    if (!matches.length) {
+      alertBox.classList.add('hidden');
+      return;
+    }
+    alertBox.classList.remove('hidden');
+    alertBox.innerHTML = `
+      <span>&#9888; <strong>${escapeHtml(matches[0].householdName)}</strong> already exists!</span>
+      <button type="button" class="btn btn-outline btn-sm" id="editExistingHhBtn">Edit Existing Household</button>
+    `;
+    document.getElementById('editExistingHhBtn').onclick = () => loadHouseholdIntoForm(matches[0].id);
+  };
+
+  ['hhNameInput', 'hhHeadName'].forEach((id) => {
+    document.getElementById(id).addEventListener('input', checkLiveHhDuplicate);
+  });
+
+  document.getElementById('hhPortraitInput').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      state.pendingPortrait = await compressImage(file, 960, 0.8);
+      document.getElementById('hhPortraitPreviewImg').src = state.pendingPortrait;
+      document.getElementById('hhPortraitPreviewWrap').classList.remove('hidden');
+    } catch (_) {
+      showToast('Please select a valid image file.');
+      e.target.value = '';
+    }
+  });
+
+  document.getElementById('removeHhPortraitBtn').onclick = () => {
+    state.pendingPortrait = '';
+    document.getElementById('hhPortraitInput').value = '';
+    document.getElementById('hhPortraitPreviewWrap').classList.add('hidden');
+  };
+
+  document.getElementById('cancelHhEditBtn').onclick = resetHouseholdForm;
+
+  document.getElementById('panel-household').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const editId = document.getElementById('hhEditId').value;
+    const parentHouseholdId = document.getElementById('hhParentSelect').value;
+    const householdName = document.getElementById('hhNameInput').value.trim();
+    const headName = document.getElementById('hhHeadName').value.trim();
+    const spouses = collectFormSpouses();
+    const note = document.getElementById('hhNoteInput').value.trim();
+
+    if (!checkAntiSpam('hpHousehold', householdName, headName, ...spouses.map((s) => s.name), note)) return;
+
+    if (editId && createsHouseholdCycle(editId, parentHouseholdId)) {
+      showToast('Cannot set a child household as its own parent household.');
+      return;
+    }
+
+    const children = [];
+    const seenChildNames = new Set();
+    document.querySelectorAll('#childrenRowsContainer .child-row').forEach((row) => {
+      const cName = row.querySelector('.child-name-input').value.trim();
+      const cStatus = row.querySelector('.child-status-select').value;
+      const cUnion = spouses.length >= 2 ? row.querySelector('.child-union-select').value : '';
+      if (!cName) return;
+      const key = normKey(cName);
+      if (seenChildNames.has(key)) return;
+      seenChildNames.add(key);
+      children.push({ id: row.dataset.childId, name: cName, status: cStatus, unionLabel: cUnion });
+    });
+
+    if (!editId) {
+      const dups = findDuplicateHousehold({ householdName, headName, spouseNames: spouses.map((s) => s.name) });
+      if (dups.length && !confirm(`"${dups[0].householdName}" is already recorded. Click Cancel to edit it instead, or OK if this is a separate household.`)) {
+        loadHouseholdIntoForm(dups[0].id);
+        return;
+      }
+    }
+
+    const hhObj = {
+      id: editId || 'hh-' + Date.now(),
+      householdName,
+      parentHouseholdId,
+      generation: Number(document.getElementById('hhGenerationSelect').value) || 1,
+      familyPortrait: state.pendingPortrait,
+      head: {
+        name: headName,
+        status: document.getElementById('hhHeadStatus').value
+      },
+      spouses,
+      children,
+      note
+    };
+
+    pushUndo();
+    const idx = state.data.households.findIndex((h) => h.id === hhObj.id);
+    if (idx >= 0) state.data.households[idx] = hhObj;
+    else state.data.households.push(hhObj);
+
+    resetHouseholdForm();
+    saveLocal();
+    renderAll();
+    showToast(`Saved ${hhObj.householdName}!`);
+    switchView('album');
+  });
+}
+
+function loadHouseholdIntoForm(hhId) {
+  const hh = getHousehold(hhId);
+  if (!hh) return;
+  closeDrawer();
+  openFillTool('household');
+  populateDropdowns();
+
+  document.getElementById('hhEditId').value = hh.id;
+  document.getElementById('hhFormTitle').textContent = `Editing: ${hh.householdName}`;
+  document.getElementById('cancelHhEditBtn').classList.remove('hidden');
+  document.getElementById('hhParentSelect').value = hh.parentHouseholdId || '';
+  document.getElementById('hhGenerationSelect').value = String(hh.generation || 1);
+  document.getElementById('hhNameInput').value = hh.householdName || '';
+  document.getElementById('hhHeadName').value = hh.head?.name || '';
+  document.getElementById('hhHeadStatus').value = hh.head?.status || 'living';
+  document.getElementById('hhNoteInput').value = hh.note || '';
+
+  state.pendingPortrait = hh.familyPortrait || '';
+  document.getElementById('hhPortraitPreviewWrap').classList.toggle('hidden', !hh.familyPortrait);
+  if (hh.familyPortrait) document.getElementById('hhPortraitPreviewImg').src = hh.familyPortrait;
+
+  const spWrap = document.getElementById('spousesRowsContainer');
+  spWrap.innerHTML = '';
+  const spouses = getSpouses(hh);
+  if (spouses.length) {
+    spouses.forEach((s) => addSpouseRow(s.name, s.role || 'Partner', s.status || 'living', s.id));
+  } else {
+    addSpouseRow();
+  }
+
+  const rowsWrap = document.getElementById('childrenRowsContainer');
+  rowsWrap.innerHTML = '';
+  if ((hh.children || []).length) {
+    hh.children.forEach((c) => addChildRow(c.name, c.status, c.id, c.unionLabel || ''));
+  } else {
+    addChildRow();
+  }
+  document.getElementById('hhDuplicateAlert').classList.add('hidden');
+}
+
+/* Pre-fill a brand-new next-generation household from a grown child! */
+function startHouseholdFromChild(parentHhId, childName) {
+  const parentHh = getHousehold(parentHhId);
+  closeDrawer();
+  resetHouseholdForm();
+  openFillTool('household');
+  populateDropdowns();
+
+  document.getElementById('hhParentSelect').value = parentHhId;
+  document.getElementById('hhGenerationSelect').value = String(Math.min(6, (Number(parentHh?.generation) || 1) + 1));
+  document.getElementById('hhHeadName').value = childName;
+  document.getElementById('hhNameInput').value = `${childName}'s Household`;
+  document.querySelector('#spousesRowsContainer .spouse-name-input')?.focus();
+}
+
+function resetHouseholdForm() {
+  document.getElementById('panel-household').reset();
+  document.getElementById('hhEditId').value = '';
+  document.getElementById('hhFormTitle').textContent = 'Add a Family Household';
+  document.getElementById('cancelHhEditBtn').classList.add('hidden');
+  document.getElementById('hhDuplicateAlert').classList.add('hidden');
+  document.getElementById('hhPortraitPreviewWrap').classList.add('hidden');
+  state.pendingPortrait = '';
+  document.getElementById('spousesRowsContainer').innerHTML = '';
+  document.getElementById('childrenRowsContainer').innerHTML = '';
+  addSpouseRow();
+  addChildRow();
+}
+
+/* ==================== TOOL 2: QUICK NEWBORN / DECEASED ==================== */
+function bindQuickStatusTool() {
+  document.getElementById('quickHhSelect').addEventListener('change', renderQuickStatusPeople);
+
+  document.getElementById('quickAddBabyForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const hh = getHousehold(document.getElementById('quickHhSelect').value);
+    const babyName = document.getElementById('quickBabyName').value.trim();
+    if (!hh || !babyName) return;
+    if (!checkAntiSpam('hpQuickBaby', babyName)) return;
+
+    hh.children = hh.children || [];
+    if (hh.children.some((c) => normKey(c.name) === normKey(babyName))) {
+      showToast(`${babyName} is already listed in ${hh.householdName}.`);
+      return;
+    }
+
+    pushUndo();
+    hh.children.push({ id: 'ch-' + Date.now(), name: babyName, status: 'newborn' });
+    document.getElementById('quickBabyName').value = '';
+    saveLocal();
+    renderAll();
+    showToast(`Added newborn ${babyName} to ${hh.householdName}!`);
+  });
+}
+
+function renderQuickStatusPeople() {
+  const box = document.getElementById('quickPeopleList');
+  const hh = getHousehold(document.getElementById('quickHhSelect').value);
+  if (!hh) {
+    box.innerHTML = `<div class="empty-state">Add a household first.</div>`;
+    return;
+  }
+
+  const rows = [];
+  if (hh.head?.name) {
+    rows.push({ role: 'head', label: `${hh.head.name} (Head)`, status: hh.head.status, allowNewborn: false });
+  }
+  const spouses = getSpouses(hh);
+  hh.spouses = spouses;
+  spouses.forEach((sp, sIdx) => {
+    rows.push({
+      role: `spouse:${sIdx}`,
+      label: `${sp.name} (${sp.role || 'Partner'})`,
+      status: sp.status,
+      allowNewborn: false
+    });
+  });
+  (hh.children || []).forEach((c, idx) => {
+    rows.push({ role: `child:${idx}`, label: `${c.name} (Child)`, status: c.status, allowNewborn: true });
+  });
+
+  box.innerHTML = rows
+    .map(
+      (r) => `<div class="quick-person-row">
+        <strong>${escapeHtml(r.label)}</strong>
+        <select class="input input-sm" data-quick-role="${escapeHtml(r.role)}">
+          <option value="living" ${r.status === 'living' ? 'selected' : ''}>Living</option>
+          ${r.allowNewborn ? `<option value="newborn" ${r.status === 'newborn' ? 'selected' : ''}>Newborn &#10024;</option>` : ''}
+          <option value="deceased" ${r.status === 'deceased' ? 'selected' : ''}>Deceased</option>
+        </select>
+      </div>`
+    )
+    .join('');
+
+  box.querySelectorAll('[data-quick-role]').forEach((sel) => {
+    sel.onchange = () => {
+      pushUndo();
+      const role = sel.dataset.quickRole;
+      if (role === 'head') hh.head.status = sel.value;
+      else if (role.startsWith('spouse:')) {
+        const sIdx = Number(role.split(':')[1]);
+        if (hh.spouses[sIdx]) hh.spouses[sIdx].status = sel.value;
+      } else if (role.startsWith('child:')) {
+        const idx = Number(role.split(':')[1]);
+        if (hh.children[idx]) hh.children[idx].status = sel.value;
+      }
+      saveLocal();
+      renderAll();
+      showToast('Status updated!');
+    };
+  });
+}
+
+/* ==================== TOOL 3: GALLERY UPLOAD ==================== */
+function bindGalleryTool() {
+  document.getElementById('uploadGalleryForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const files = Array.from(document.getElementById('galFilesInput').files || []);
+    if (!files.length) return;
+    if (files.length > 6) {
+      showToast('Please select up to 6 photos at a time.');
+      return;
+    }
+
+    const caption = document.getElementById('galCaptionInput').value.trim();
+    const year = document.getElementById('galYearInput').value.trim();
+    if (!checkAntiSpam('hpGallery', caption, year)) return;
+
+    pushUndo();
+    state.data.photos = state.data.photos || [];
+    const existingFp = new Set(state.data.photos.map((p) => photoFingerprint(p.src)));
+    let added = 0, skipped = 0;
+
+    for (const f of files) {
+      try {
+        const src = await compressImage(f, 960, 0.8);
+        const fp = photoFingerprint(src);
+        if (existingFp.has(fp)) { skipped++; continue; }
+        existingFp.add(fp);
+        state.data.photos.unshift({
+          id: 'ph-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+          caption: caption || f.name.replace(/\.[^.]+$/, ''),
+          year,
+          src
+        });
+        added++;
+      } catch (_) {}
+    }
+
+    e.target.reset();
+    saveLocal();
+    renderAll();
+    showToast(skipped ? `Uploaded ${added} photo(s), skipped ${skipped} duplicate(s).` : `Uploaded ${added} photo(s)!`);
+  });
+}
+
+/* ==================== TOOL 4: ORIGIN & INTRODUCTION PAGE ==================== */
+function bindOriginForm() {
+  document.getElementById('panel-origin').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const familyName = document.getElementById('origTitleInput').value.trim();
+    const homeland = document.getElementById('origHomeInput').value.trim();
+    const summary = document.getElementById('origSummaryInput').value.trim();
+    const introHeading = document.getElementById('origIntroHeadingInput').value.trim();
+    const introSignoff = document.getElementById('origIntroSignoffInput').value.trim();
+    const introBody = document.getElementById('origIntroBodyInput').value.trim();
+    if (!checkAntiSpam('', familyName, homeland, summary, introHeading, introSignoff, introBody)) return;
+
+    pushUndo();
+    state.data.origin = { familyName, homeland, summary, introHeading, introSignoff, introBody };
+    saveLocal();
+    renderAll();
+    showToast('Origin & Introduction Page saved!');
+    switchView('album');
+  });
+}
+
+/* ==================== HOUSEHOLD DRAWER ==================== */
+function openHouseholdDrawer(hhId) {
+  const hh = getHousehold(hhId);
+  if (!hh) return;
+  const parentHh = hh.parentHouseholdId ? getHousehold(hh.parentHouseholdId) : null;
+  const kids = hh.children || [];
+
+  document.getElementById('hhDrawerContent').innerHTML = `
+    <img class="drawer-portrait" src="${getHouseholdPortraitUri(hh)}" alt="${escapeHtml(hh.householdName)}" />
+    <span class="eyebrow">${ordinalGen(Number(hh.generation) || 1)}</span>
+    <h3 style="font-size:1.25rem;margin-bottom:4px;">${escapeHtml(hh.householdName)}</h3>
+    ${parentHh ? `<p class="muted" style="margin-bottom:10px;">Connected to: ${escapeHtml(parentHh.householdName)}</p>` : ''}
+    ${hh.note ? `<p style="font-size:0.86rem;margin-bottom:12px;">${escapeHtml(hh.note)}</p>` : ''}
+
+    <div class="hh-parents-box" style="margin-bottom:14px;">
+      <div class="person-line">
+        <span>${escapeHtml(hh.head?.name || '')}</span>
+        ${statusBadgeHtml(hh.head?.status || 'living')}
+      </div>
+      ${getSpouses(hh)
+        .map(
+          (sp) => `<div class="person-line">
+            <span>${escapeHtml(sp.name)}${sp.role && sp.role !== 'Partner' ? ` <small class="muted">(${escapeHtml(sp.role)})</small>` : ''}</span>
+            ${statusBadgeHtml(sp.status || 'living')}
+          </div>`
+        )
+        .join('')}
+    </div>
+
+    <div style="margin-bottom:16px;">
+      <div class="hh-children-label" style="margin-bottom:6px;">Children (${kids.length})</div>
+      ${
+        kids.length
+          ? kids
+              .map(
+                (c) => `<div class="drawer-child-row">
+                  <div>
+                    <strong>${escapeHtml(c.name)}</strong>${c.unionLabel ? ` <small class="muted">(${escapeHtml(c.unionLabel)})</small>` : ''}
+                    <div style="margin-top:2px;">${statusBadgeHtml(c.status || 'living')}</div>
+                  </div>
+                  ${
+                    c.status === 'living'
+                      ? `<button type="button" class="btn btn-outline btn-sm" data-branch-child="${escapeHtml(c.name)}">+ Their Household</button>`
+                      : ''
+                  }
+                </div>`
+              )
+              .join('')
+          : `<p class="muted">No children listed yet.</p>`
+      }
+    </div>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="btn btn-primary btn-sm" id="drawerEditHhBtn">Edit Household / Portrait</button>
+      <button type="button" class="btn btn-outline btn-sm" id="drawerQuickStatusBtn">Update Newborn / Deceased</button>
+      <button type="button" class="btn btn-ghost btn-sm danger" id="drawerDeleteHhBtn">Delete Household</button>
+    </div>
+  `;
+
+  document.getElementById('hhDrawerBackdrop').classList.remove('hidden');
+
+  document.getElementById('drawerEditHhBtn').onclick = () => loadHouseholdIntoForm(hh.id);
+  document.getElementById('drawerQuickStatusBtn').onclick = () => {
+    closeDrawer();
+    openFillTool('quickstatus');
+    document.getElementById('quickHhSelect').value = hh.id;
+    renderQuickStatusPeople();
+  };
+  document.getElementById('drawerDeleteHhBtn').onclick = () => {
+    if (!confirm(`Delete "${hh.householdName}"? (You can click Undo right after if needed.)`)) return;
+    pushUndo();
+    state.data.households = state.data.households.filter((x) => x.id !== hh.id);
+    state.data.households.forEach((other) => {
+      if (other.parentHouseholdId === hh.id) other.parentHouseholdId = '';
+    });
+    closeDrawer();
+    saveLocal();
+    renderAll();
+    showToast('Household removed.');
+  };
+
+  document.querySelectorAll('[data-branch-child]').forEach((btn) => {
+    btn.onclick = () => startHouseholdFromChild(hh.id, btn.dataset.branchChild);
+  });
+}
+
+function closeDrawer() {
+  document.getElementById('hhDrawerBackdrop').classList.add('hidden');
+}
+
+/* ==================== TREE DRAG & ZOOM ==================== */
+function bindTreeViewport() {
+  const vp = document.getElementById('treeViewport');
+  document.getElementById('zoomInBtn').onclick = () => { state.treeZoom = Math.min(1.5, +(state.treeZoom + 0.12).toFixed(2)); applyZoom(); };
+  document.getElementById('zoomOutBtn').onclick = () => { state.treeZoom = Math.max(0.45, +(state.treeZoom - 0.12).toFixed(2)); applyZoom(); };
+  document.getElementById('zoomFitBtn').onclick = () => {
+    const w = document.getElementById('treeCanvas').scrollWidth;
+    const avail = vp.clientWidth - 40;
+    state.treeZoom = w > avail ? Math.max(0.48, +(avail / w).toFixed(2)) : 1;
+    applyZoom();
+  };
+
+  let down = false, sx = 0, sy = 0, sl = 0, st = 0;
+  vp.addEventListener('mousedown', (e) => {
+    if (e.target.closest('.tree-hh-node')) return;
+    down = true; vp.classList.add('dragging');
+    sx = e.pageX - vp.offsetLeft; sy = e.pageY - vp.offsetTop;
+    sl = vp.scrollLeft; st = vp.scrollTop;
+  });
+  window.addEventListener('mouseup', () => { down = false; vp.classList.remove('dragging'); });
+  vp.addEventListener('mousemove', (e) => {
+    if (!down) return;
+    e.preventDefault();
+    vp.scrollLeft = sl - (e.pageX - vp.offsetLeft - sx);
+    vp.scrollTop = st - (e.pageY - vp.offsetTop - sy);
+  });
+}
+
+/* ==================== LIGHTBOX, JSON SHARE/MERGE & PRINT PDF ==================== */
+function openLightbox(idx) {
+  if (!state.data.photos[idx]) return;
+  state.lightboxIndex = idx;
+  showLightboxSlide();
+  document.getElementById('lightboxBackdrop').classList.remove('hidden');
+}
+
+function showLightboxSlide() {
+  const ph = state.data.photos[state.lightboxIndex];
+  if (!ph) return;
+  document.getElementById('lightboxImg').src = ph.src;
+  document.getElementById('lightboxCaption').textContent = ph.caption || 'Family Photo';
+  document.getElementById('lightboxYear').textContent = ph.year || '';
+}
+
+function bindModals() {
+  document.getElementById('closeDrawerBtn').onclick = closeDrawer;
+  document.getElementById('hhDrawerBackdrop').onclick = (e) => { if (e.target.id === 'hhDrawerBackdrop') closeDrawer(); };
+
+  // Lightbox
+  document.getElementById('closeLightboxBtn').onclick = () => document.getElementById('lightboxBackdrop').classList.add('hidden');
+  document.getElementById('lightboxPrevBtn').onclick = () => {
+    const len = state.data.photos.length;
+    if (!len) return;
+    state.lightboxIndex = (state.lightboxIndex - 1 + len) % len;
+    showLightboxSlide();
+  };
+  document.getElementById('lightboxNextBtn').onclick = () => {
+    const len = state.data.photos.length;
+    if (!len) return;
+    state.lightboxIndex = (state.lightboxIndex + 1) % len;
+    showLightboxSlide();
+  };
+  document.getElementById('deletePhotoFromLightboxBtn').onclick = () => {
+    if (!confirm('Remove this photo from the gallery?')) return;
+    pushUndo();
+    state.data.photos.splice(state.lightboxIndex, 1);
+    document.getElementById('lightboxBackdrop').classList.add('hidden');
+    saveLocal();
+    renderAll();
+    showToast('Photo deleted.');
+  };
+
+  // JSON Share / Merge Modal
+  const jsonModal = document.getElementById('jsonModalBackdrop');
+  document.getElementById('openJsonModalBtn').onclick = () => jsonModal.classList.remove('hidden');
+  document.getElementById('closeJsonModalBtn').onclick = () => jsonModal.classList.add('hidden');
+
+  document.getElementById('downloadJsonBtn').onclick = async () => {
+    const jsonStr = JSON.stringify(state.data, null, 2);
+    const blob = new Blob([jsonStr], { type: 'application/json' });
+    const fileName = 'family-data.json';
+
+    if (navigator.canShare) {
+      const f = new File([blob], fileName, { type: 'application/json' });
+      if (navigator.canShare({ files: [f] })) {
+        try {
+          await navigator.share({ title: state.data.origin.familyName || 'Family Album', files: [f] });
+          return;
+        } catch (_) {}
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('Saved family-data.json!');
+  };
+
+  document.getElementById('mergeJsonInput').addEventListener('change', (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const incoming = JSON.parse(ev.target.result);
+        const res = mergeIncomingJson(incoming);
+        saveLocal();
+        renderAll();
+        jsonModal.classList.add('hidden');
+        showToast(`Merged ${res.added} new & ${res.updated} updated households, plus ${res.photos} photo(s)!`);
+      } catch (_) {
+        showToast('Invalid JSON file.');
+      }
+      e.target.value = '';
+    };
+    reader.readAsText(f);
+  });
+
+  // Aesthetic Keepsake Album Studio & PDF Export Modal
+  const printModal = document.getElementById('printModalBackdrop');
+  const themeSelect = document.getElementById('albumThemeSelect');
+  const introDrawer = document.getElementById('studioIntroDrawer');
+
+  const refreshAlbumStudioPreview = () => {
+    const html = buildKeepsakeAlbumHtml();
+    document.getElementById('albumPreviewMount').innerHTML = html;
+    document.getElementById('keepsakePrintBook').innerHTML = html;
+  };
+
+  document.getElementById('openPrintModalBtn').onclick = () => {
+    document.getElementById('studioIntroHeading').value = state.data.origin.introHeading || 'Introduction & Family Dedication';
+    document.getElementById('studioIntroSignoff').value = state.data.origin.introSignoff || state.data.origin.homeland || '';
+    document.getElementById('studioIntroBody').value = state.data.origin.introBody || '';
+    refreshAlbumStudioPreview();
+    printModal.classList.remove('hidden');
+  };
+
+  document.getElementById('toggleStudioIntroEditorBtn').onclick = () => {
+    introDrawer.classList.toggle('hidden');
+  };
+
+  ['studioIntroHeading', 'studioIntroSignoff', 'studioIntroBody'].forEach((id) => {
+    document.getElementById(id).addEventListener('input', () => {
+      state.data.origin.introHeading = document.getElementById('studioIntroHeading').value;
+      state.data.origin.introSignoff = document.getElementById('studioIntroSignoff').value;
+      state.data.origin.introBody = document.getElementById('studioIntroBody').value;
+      saveLocal();
+      populateDropdowns();
+      refreshAlbumStudioPreview();
+    });
+  });
+
+  document.getElementById('closePrintModalBtn').onclick = () => printModal.classList.add('hidden');
+  themeSelect.addEventListener('change', refreshAlbumStudioPreview);
+  printModal.querySelectorAll('.studio-toggles input[type="checkbox"]').forEach((cb) => {
+    cb.addEventListener('change', refreshAlbumStudioPreview);
+  });
+
+  document.getElementById('confirmPrintBtn').onclick = () => {
+    refreshAlbumStudioPreview();
+    setTimeout(() => {
+      window.print();
+    }, 120);
+  };
+}
+
+/* ==================== AESTHETIC KEEPSAKE PHOTO ALBUM GENERATOR ==================== */
+function buildKeepsakeAlbumHtml() {
+  const modal = document.getElementById('printModalBackdrop');
+  const theme = document.getElementById('albumThemeSelect')?.value || 'linen';
+  const checked = new Set(
+    Array.from(modal.querySelectorAll('.studio-toggles input[type="checkbox"]:checked')).map((c) => c.value)
+  );
+
+  const { origin, households, photos } = state.data;
+  const familyTitle = origin.familyName || 'Our Family Album';
+  const sortedHouseholds = [...(households || [])].sort(
+    (a, b) => (Number(a.generation) || 1) - (Number(b.generation) || 1)
+  );
+  const gensCount = new Set(sortedHouseholds.map((h) => Number(h.generation) || 1)).size;
+
+  const ornamentSvg = `<svg class="ks-ornament-svg" viewBox="0 0 200 42" fill="none" aria-hidden="true">
+    <path d="M18 21H76M124 21H182" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+    <path d="M100 7C93 14 93 28 100 35C107 28 107 14 100 7Z" stroke="currentColor" stroke-width="1.4"/>
+    <path d="M84 21C78 15 69 15 64 21C69 27 78 27 84 21ZM116 21C122 15 131 15 136 21C131 27 122 27 116 21Z" stroke="currentColor" stroke-width="1.2"/>
+    <circle cx="100" cy="21" r="2.5" fill="currentColor"/>
+  </svg>`;
+
+  const sheets = [];
+  let pageNum = 1;
+
+  const wrapSheet = (innerHtml, customFooterLeft = familyTitle) => {
+    const folio = pageNum++;
+    return `<section class="keepsake-sheet">
+      <span class="ks-corner tl"></span><span class="ks-corner tr"></span>
+      <span class="ks-corner bl"></span><span class="ks-corner br"></span>
+      <div class="ks-sheet-body">${innerHtml}</div>
+      <footer class="ks-folio-footer">
+        <span>${escapeHtml(customFooterLeft)}</span>
+        <span>Page ${folio}</span>
+      </footer>
+    </section>`;
+  };
+
+  // 1. KEEPSAKE COVER PAGE
+  if (checked.has('cover')) {
+    const coverThumbs = [
+      ...(photos || []).slice(0, 3).map((p) => p.src),
+      ...sortedHouseholds.map((h) => getHouseholdPortraitUri(h))
+    ].slice(0, 3);
+
+    sheets.push(
+      wrapSheet(
+        `<div class="ks-cover-center">
+          ${ornamentSvg}
+          <span class="ks-script-overline">A Cherished Family Keepsake</span>
+          <h1 class="ks-cover-title">${escapeHtml(familyTitle)}</h1>
+          ${origin.homeland ? `<p class="ks-cover-homeland">${escapeHtml(origin.homeland)}</p>` : ''}
+          <div class="ks-divider-diamond">&#10022;</div>
+          ${origin.summary ? `<p class="ks-cover-story">&ldquo;${escapeHtml(origin.summary)}&rdquo;</p>` : ''}
+          ${
+            coverThumbs.length
+              ? `<div class="ks-cover-collage">
+                  ${coverThumbs.map((src) => `<div class="ks-polaroid-mini"><img src="${src}" alt="" /></div>`).join('')}
+                </div>`
+              : ''
+          }
+          <div class="ks-cover-Ribbon">${sortedHouseholds.length} Households &middot; ${gensCount} ${gensCount === 1 ? 'Generation' : 'Generations'}</div>
+        </div>`,
+        origin.homeland || 'Prepared by Luise Yambao (2026)'
+      )
+    );
+  }
+
+  // 1B. DEDICATED INTRODUCTION / FOREWORD PAGE
+  if (checked.has('intro')) {
+    const introTitle = origin.introHeading || 'Introduction & Family Dedication';
+    const introParagraphs = String(origin.introBody || origin.summary || '')
+      .split(/\n+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const introSign = origin.introSignoff || origin.homeland || '';
+
+    sheets.push(
+      wrapSheet(
+        `<div class="ks-intro-sheet">
+          <div class="ks-intro-head">
+            ${ornamentSvg}
+            <span class="ks-script-overline">Foreword</span>
+            <h2>${escapeHtml(introTitle)}</h2>
+            <div class="ks-divider-diamond" style="margin-inline:auto;">&#10022;</div>
+          </div>
+          <div class="ks-intro-paragraphs">
+            ${
+              introParagraphs.length
+                ? introParagraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join('')
+                : `<p>Click "Edit Intro Text" in the toolbar above to write your custom introduction for this family album.</p>`
+            }
+          </div>
+          ${introSign ? `<div class="ks-intro-signoff">&mdash; ${escapeHtml(introSign)}</div>` : ''}
+        </div>`
+      )
+    );
+  }
+
+  // 2. HOUSEHOLD PORTRAIT ALBUM SPREADS (2 households per page for balanced coffee-table layout)
+  if (checked.has('households') && sortedHouseholds.length) {
+    for (let i = 0; i < sortedHouseholds.length; i += 2) {
+      const pair = sortedHouseholds.slice(i, i + 2);
+      const cardsHtml = pair
+        .map((hh, idx) => {
+          const parentHh = hh.parentHouseholdId ? getHousehold(hh.parentHouseholdId) : null;
+          const spouses = getSpouses(hh);
+          const kids = hh.children || [];
+          const formatStatusTag = (st) =>
+            st === 'deceased'
+              ? `<span class="ks-tag-deceased">&dagger; In Loving Memory</span>`
+              : st === 'newborn'
+                ? `<span class="ks-tag-newborn">&#10024; Newborn</span>`
+                : '';
+
+          return `<article class="ks-hh-spread ${idx % 2 === 1 ? 'reverse' : ''}">
+            <div class="ks-matted-frame">
+              <img src="${getHouseholdPortraitUri(hh)}" alt="${escapeHtml(hh.householdName)}" />
+            </div>
+            <div class="ks-hh-details">
+              <span class="ks-gen-pill">${ordinalGen(Number(hh.generation) || 1)}</span>
+              <h3>${escapeHtml(hh.householdName)}</h3>
+              ${parentHh ? `<div class="ks-hh-origin-branch">From ${escapeHtml(parentHh.householdName)}</div>` : ''}
+              <div class="ks-couple-box">
+                <div class="ks-couple-row">
+                  <strong>${escapeHtml(hh.head?.name || '')}</strong>
+                  ${formatStatusTag(hh.head?.status)}
+                </div>
+                ${spouses
+                  .map(
+                    (sp) => `<div class="ks-couple-row">
+                      <span><strong>${escapeHtml(sp.name)}</strong>${sp.role && sp.role !== 'Partner' ? `<span class="ks-spouse-role">(${escapeHtml(sp.role)})</span>` : ''}</span>
+                      ${formatStatusTag(sp.status)}
+                    </div>`
+                  )
+                  .join('')}
+              </div>
+              ${
+                kids.length
+                  ? `<div class="ks-kids-title">Children</div>
+                     <div class="ks-kids-list">
+                       ${kids
+                         .map(
+                           (c) => `<span class="ks-kid-item">
+                             ${escapeHtml(c.name)}${c.unionLabel ? ` <small style="font-weight:400;">(${escapeHtml(c.unionLabel)})</small>` : ''}${c.status === 'newborn' ? ' &#10024;' : c.status === 'deceased' ? ' &dagger;' : ''}
+                           </span>`
+                         )
+                         .join('')}
+                     </div>`
+                  : ''
+              }
+              ${hh.note ? `<p style="margin-top:8px;font-size:0.84rem;color:var(--ks-muted);">${escapeHtml(hh.note)}</p>` : ''}
+            </div>
+          </article>`;
+        })
+        .join('');
+
+      sheets.push(
+        wrapSheet(`
+          <div class="ks-page-header">
+            <span class="ks-script-overline">Our Family Branches</span>
+            <h2>Family Households &amp; Portraits</h2>
+          </div>
+          <div class="ks-households-stack">${cardsHtml}</div>
+        `)
+      );
+    }
+  }
+
+  // 3. LINEAGE TREE PAGE
+  if (checked.has('tree') && sortedHouseholds.length) {
+    const treeInnerHtml = document.getElementById('treeCanvas')?.innerHTML || '';
+    const rootWidth = sortedHouseholds.length > 3 ? 0.72 : 0.88;
+    sheets.push(
+      wrapSheet(`
+        <div class="ks-page-header">
+          <span class="ks-script-overline">Generations Connected</span>
+          <h2>Family Lineage Tree</h2>
+          <p>How every household connects from generation to generation</p>
+        </div>
+        <div class="ks-tree-wrap">
+          <div class="ks-tree-scale" style="transform:scale(${rootWidth});">
+            ${treeInnerHtml}
+          </div>
+        </div>
+      `)
+    );
+  }
+
+  // 4. MODERN SCRAPBOOK PHOTO GALLERY SPREADS IN EXPORTED BOOK
+  if (checked.has('gallery') && (photos || []).length) {
+    const tapes = ['tape-gold', 'tape-sage', 'tape-rose', 'tape-kraft'];
+    for (let i = 0; i < photos.length; i += 4) {
+      const slice = photos.slice(i, i + 4);
+      sheets.push(
+        wrapSheet(`
+          <div class="ks-page-header">
+            <span class="ks-script-overline">Captured Moments</span>
+            <h2>Family Scrapbook Gallery</h2>
+            <p>Treasured snapshots and memories together</p>
+          </div>
+          <div class="ks-scrapbook-grid count-${slice.length}">
+            ${slice
+              .map(
+                (ph, idx) => `<figure class="ks-polaroid-large">
+                  <span class="sb-tape ${tapes[(i + idx) % tapes.length]}" aria-hidden="true"></span>
+                  <img src="${ph.src}" alt="${escapeHtml(ph.caption || 'Family memory')}" />
+                  ${ph.caption ? `<figcaption class="ks-polaroid-caption">${escapeHtml(ph.caption)}</figcaption>` : ''}
+                  ${ph.year ? `<span class="ks-polaroid-year">${escapeHtml(ph.year)}</span>` : ''}
+                </figure>`
+              )
+              .join('')}
+          </div>
+        `)
+      );
+    }
+  }
+
+  if (!sheets.length) {
+    sheets.push(wrapSheet(`<div class="ks-cover-center"><p>Select at least one section above to preview your Keepsake Album.</p></div>`));
+  }
+
+  return `<div class="keepsake-book theme-${escapeHtml(theme)}">${sheets.join('')}</div>`;
+}
+
+function mergeIncomingJson(incoming, recordUndo = true) {
+  let added = 0, updated = 0, photos = 0;
+  if (recordUndo) pushUndo();
+
+  if (incoming.origin?.familyName) {
+    state.data.origin = { ...state.data.origin, ...incoming.origin };
+  }
+
+  if (Array.isArray(incoming.households)) {
+    const byId = new Map(state.data.households.map((h) => [h.id, h]));
+    const idRemap = new Map();
+
+    incoming.households.forEach((inc) => {
+      if (!inc?.householdName || hasSpam(inc.householdName, inc.head?.name, inc.note)) return;
+
+      if (byId.has(inc.id)) {
+        Object.assign(byId.get(inc.id), inc);
+        updated++;
+        return;
+      }
+
+      const incSpouses = getSpouses(inc);
+      const dup = findDuplicateHousehold({
+        householdName: inc.householdName,
+        headName: inc.head?.name,
+        spouseNames: incSpouses.map((s) => s.name)
+      })[0];
+
+      if (dup) {
+        idRemap.set(inc.id, dup.id);
+        if (!dup.familyPortrait && inc.familyPortrait) dup.familyPortrait = inc.familyPortrait;
+        if (inc.head?.status === 'deceased') dup.head.status = 'deceased';
+        dup.spouses = getSpouses(dup);
+        const existingSpMap = new Map(dup.spouses.map((s) => [normKey(s.name), s]));
+        incSpouses.forEach((isp) => {
+          const sk = normKey(isp.name);
+          if (existingSpMap.has(sk)) existingSpMap.get(sk).status = isp.status;
+          else dup.spouses.push(isp);
+        });
+        const existingKids = new Map((dup.children || []).map((c) => [normKey(c.name), c]));
+        (inc.children || []).forEach((ic) => {
+          const k = normKey(ic.name);
+          if (existingKids.has(k)) existingKids.get(k).status = ic.status;
+          else dup.children.push(ic);
+        });
+        updated++;
+      } else {
+        state.data.households.push(inc);
+        byId.set(inc.id, inc);
+        added++;
+      }
+    });
+
+    if (idRemap.size) {
+      state.data.households.forEach((h) => {
+        if (h.parentHouseholdId && idRemap.has(h.parentHouseholdId)) {
+          h.parentHouseholdId = idRemap.get(h.parentHouseholdId);
+        }
+      });
+    }
+  }
+
+  const seenFp = new Set((state.data.photos || []).map((p) => photoFingerprint(p.src)));
+  (incoming.photos || []).forEach((ph) => {
+    const fp = photoFingerprint(ph.src);
+    if (!seenFp.has(fp)) {
+      state.data.photos.push(ph);
+      seenFp.add(fp);
+      photos++;
+    }
+  });
+
+  return { added, updated, photos };
+}
+
+function showToast(msg) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = msg;
+  document.getElementById('toastWrap').appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}

@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Consolacion Jurado &amp; Florencio Yambao Sr. Family Album</title>
+  <meta name="description" content="Family-friendly Household Album, Family Portraits, Photo Gallery, and Lineage Tree." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="webAppShell">
+  <!-- Friendly Top Bar -->
+  <header class="site-header no-print">
+    <div class="header-inner">
+      <div class="brand" id="brandHomeBtn" role="button" tabindex="0">
+        <div class="brand-badge" aria-hidden="true">&#127969;</div>
+        <div>
+          <h1 class="brand-title" id="headerFamilyName">Consolacion Jurado &amp; Florencio Yambao Sr. Family Album</h1>
+          <span class="brand-sub" id="headerHomeland">Prepared by Luise Yambao (2026)</span>
+        </div>
+      </div>
+
+      <nav class="main-nav" aria-label="Views">
+        <button type="button" class="nav-btn active" data-view="album">Family Album</button>
+        <button type="button" class="nav-btn" data-view="tree">Family Tree</button>
+        <button type="button" class="nav-btn nav-btn-cta" data-view="fillout">+ Fill Out Family</button>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="btn btn-ghost btn-sm hidden" id="undoBtn" title="Undo last change">&#8630; Undo</button>
+        <button type="button" class="btn btn-outline btn-sm" id="openJsonModalBtn">JSON Share / Merge</button>
+        <button type="button" class="btn btn-primary btn-sm" id="openPrintModalBtn">&#10024; Export Keepsake Album</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Simple Family Summary Strip -->
+  <section class="summary-strip no-print" aria-label="Family Summary">
+    <div class="container summary-inner">
+      <span class="pill"><strong id="statHouseholds">0</strong> Households</span>
+      <span class="pill"><strong id="statGenerations">0</strong> Generations</span>
+      <span class="pill pill-newborn"><strong id="statNewborns">0</strong> Newborns</span>
+      <span class="pill pill-deceased"><strong id="statDeceased">0</strong> Deceased</span>
+      <span class="pill"><strong id="statPhotos">0</strong> Gallery Photos</span>
+    </div>
+  </section>
+
+  <main class="main-content">
+    <!-- ==================== VIEW 1: FAMILY ALBUM (HOUSEHOLDS + GALLERY) ==================== -->
+    <section class="view active" id="view-album">
+      <div class="container">
+
+        <!-- Family Origin Intro -->
+        <article class="section-card print-block" data-print-key="origin">
+          <div class="section-top">
+            <div>
+              <span class="eyebrow">Family Origin</span>
+              <h2 id="albumTitle">Consolacion Jurado &amp; Florencio Yambao Sr. Family Album</h2>
+              <p class="muted" id="albumHomeland">Prepared by Luise Yambao (2026)</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm no-print" data-go-tool="origin">Edit Origin</button>
+          </div>
+          <p class="origin-text" id="albumSummary"></p>
+        </article>
+
+        <!-- Households by Generation (Each Household has its own Family Portrait, Parents, Children, Newborn & Deceased Badges) -->
+        <article class="section-card print-block" data-print-key="households">
+          <div class="section-top">
+            <div>
+              <span class="eyebrow">Family Lineage by Household</span>
+              <h2>Family Households &amp; Generations</h2>
+              <p class="muted no-print">Managed per family unit—each household shows its family portrait, parents, children, newborns, and deceased status.</p>
+            </div>
+            <div class="filter-bar no-print">
+              <input type="search" id="householdSearchInput" class="input input-sm" placeholder="Search family or child..." aria-label="Search households" />
+              <select id="householdFilterSelect" class="input input-sm" aria-label="Filter highlights">
+                <option value="all">All Households</option>
+                <option value="newborn">With Newborns</option>
+                <option value="deceased">With Deceased</option>
+              </select>
+              <button type="button" class="btn btn-primary btn-sm" data-go-tool="household">+ Add Household</button>
+            </div>
+          </div>
+
+          <div id="householdsByGenContainer"></div>
+        </article>
+
+        <!-- Modern Viewable Scrapbook Photo Gallery -->
+        <article class="section-card scrapbook-section print-block" id="gallerySection" data-print-key="gallery">
+          <div class="section-top">
+            <div>
+              <span class="eyebrow">Captured Moments</span>
+              <h2>Family Scrapbook Gallery</h2>
+              <p class="muted no-print">Flip through interactive scrapbook spreads or view the full collage wall. Click any photo to enlarge.</p>
+            </div>
+            <div class="scrapbook-controls no-print">
+              <div class="scrapbook-mode-switch" role="tablist" aria-label="Gallery View Mode">
+                <button type="button" class="sb-mode-btn active" data-sb-mode="spread">Scrapbook Pages</button>
+                <button type="button" class="sb-mode-btn" data-sb-mode="wall">Collage Wall</button>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" data-go-tool="photos">+ Upload Photos</button>
+            </div>
+          </div>
+
+          <div id="photoGalleryGrid"></div>
+
+          <div class="scrapbook-pager hidden no-print" id="scrapbookPager">
+            <button type="button" class="btn btn-outline btn-sm" id="sbPrevPageBtn">&lsaquo; Prev Spread</button>
+            <span class="sb-page-indicator" id="sbPageIndicator">Spread 1 of 1</span>
+            <button type="button" class="btn btn-outline btn-sm" id="sbNextPageBtn">Next Spread &rsaquo;</button>
+          </div>
+        </article>
+
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: HOUSEHOLD FAMILY TREE ==================== -->
+    <section class="view print-block" id="view-tree" data-print-key="tree">
+      <div class="container">
+        <div class="section-top">
+          <div>
+            <span class="eyebrow">Visual Lineage</span>
+            <h2>Household Family Tree</h2>
+            <p class="muted no-print">See how each household connects to their children's households across generations. Click any household to edit or add a child's household.</p>
+          </div>
+          <div class="tree-toolbar no-print">
+            <div class="zoom-box">
+              <button type="button" class="btn btn-icon btn-sm" id="zoomOutBtn" aria-label="Zoom out">&minus;</button>
+              <span id="zoomReadout">100%</span>
+              <button type="button" class="btn btn-icon btn-sm" id="zoomInBtn" aria-label="Zoom in">+</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="zoomFitBtn">Fit</button>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" data-go-tool="household">+ Add Household</button>
+          </div>
+        </div>
+
+        <div class="legend-bar">
+          <span><i class="dot dot-living"></i> Living</span>
+          <span><i class="dot dot-newborn"></i> Newborn</span>
+          <span><i class="dot dot-deceased"></i> Deceased</span>
+        </div>
+      </div>
+
+      <div class="tree-viewport" id="treeViewport">
+        <div class="tree-canvas" id="treeCanvas"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: SIMPLE FAMILY FILL-OUT ==================== -->
+    <section class="view no-print" id="view-fillout">
+      <div class="container fillout-container">
+        <div class="fillout-head">
+          <h2>Fill Out or Update Family</h2>
+          <p class="muted">Pick what you would like to do below—every tool works independently.</p>
+        </div>
+
+        <!-- Unnumbered, Friendly Tool Cards -->
+        <div class="tool-grid" role="tablist" aria-label="Fill out options">
+          <button type="button" class="tool-card active" data-tool="household">
+            <span class="tool-emoji" aria-hidden="true">&#128106;</span>
+            <div>
+              <strong>Add / Edit Household</strong>
+              <small>Family portrait, couple, children, newborns &amp; deceased</small>
+            </div>
+          </button>
+
+          <button type="button" class="tool-card" data-tool="quickstatus">
+            <span class="tool-emoji" aria-hidden="true">&#128221;</span>
+            <div>
+              <strong>Quick Newborn / Deceased</strong>
+              <small>Quickly update anyone's status or add a newborn</small>
+            </div>
+          </button>
+
+          <button type="button" class="tool-card" data-tool="photos">
+            <span class="tool-emoji" aria-hidden="true">&#128247;</span>
+            <div>
+              <strong>Manage Photo Gallery</strong>
+              <small>Upload new photos or remove old ones</small>
+            </div>
+          </button>
+
+          <button type="button" class="tool-card" data-tool="origin">
+            <span class="tool-emoji" aria-hidden="true">&#127968;</span>
+            <div>
+              <strong>Origin &amp; Album Intro</strong>
+              <small>Edit title, summary &amp; export introduction page</small>
+            </div>
+          </button>
+        </div>
+
+        <!-- TOOL 1: ADD / EDIT HOUSEHOLD (WITH PORTRAIT + PARENTS + CHILDREN LIST) -->
+        <form class="tool-panel active" id="panel-household">
+          <input type="hidden" id="hhEditId" value="" />
+          <div class="hp-trap" aria-hidden="true">
+            <input type="text" id="hpHousehold" tabindex="-1" autocomplete="off" />
+          </div>
+          <div class="dup-alert hidden" id="hhDuplicateAlert"></div>
+
+          <div class="panel-header">
+            <div>
+              <h3 id="hhFormTitle">Add a Family Household</h3>
+              <p class="muted">Example: "Bong Yambao's Household" with wife, 4 children, and a family portrait.</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm hidden" id="cancelHhEditBtn">Cancel Edit (New Household)</button>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="hhParentSelect">Connected Under Which Parent Household?</label>
+              <select id="hhParentSelect" class="input">
+                <option value="">— Root / 1st Generation Household —</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="hhGenerationReadout">Generation (Auto-calculated, editable)</label>
+              <select id="hhGenerationSelect" class="input">
+                <option value="1">1st Generation</option>
+                <option value="2">2nd Generation</option>
+                <option value="3">3rd Generation</option>
+                <option value="4">4th Generation</option>
+                <option value="5">5th Generation</option>
+                <option value="6">6th Generation</option>
+              </select>
+            </div>
+
+            <div class="field span-2">
+              <label for="hhNameInput">Household Name *</label>
+              <input type="text" id="hhNameInput" class="input" required maxlength="90" placeholder="e.g. Bong Yambao's Household" />
+            </div>
+
+            <!-- Head of Household -->
+            <div class="field">
+              <label for="hhHeadName">Head of Household (Husband / Wife / Parent) *</label>
+              <input type="text" id="hhHeadName" class="input" required maxlength="70" placeholder="e.g. Bong Yambao" />
+            </div>
+            <div class="field">
+              <label for="hhHeadStatus">Status</label>
+              <select id="hhHeadStatus" class="input">
+                <option value="living">Living</option>
+                <option value="deceased">Deceased</option>
+              </select>
+            </div>
+
+            <!-- Spouses / Partners List (Supports 1st Wife/Husband, 2nd Wife/Husband, etc.) -->
+            <div class="field span-2">
+              <div class="subbuilder-box">
+                <div class="children-builder-head">
+                  <div>
+                    <h4>Wife / Husband / Partners</h4>
+                    <p class="muted">Supports single spouse or 1st &amp; 2nd wife/husband. When 2+ partners are listed, you can tag which partner each child is with.</p>
+                  </div>
+                  <button type="button" class="btn btn-outline btn-sm" id="addSpouseRowBtn">+ Add 2nd Wife / Husband</button>
+                </div>
+                <div id="spousesRowsContainer" class="children-rows"></div>
+              </div>
+            </div>
+
+            <!-- Family Portrait -->
+            <div class="field span-2">
+              <label for="hhPortraitInput">Family Portrait Photo (Optional — shown on Household card &amp; tree)</label>
+              <input type="file" id="hhPortraitInput" class="input" accept="image/*" />
+              <div class="portrait-preview hidden" id="hhPortraitPreviewWrap">
+                <img id="hhPortraitPreviewImg" src="" alt="Family portrait preview" />
+                <button type="button" class="btn btn-ghost btn-sm" id="removeHhPortraitBtn">Remove Portrait</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Dynamic Children List -->
+          <div class="children-builder">
+            <div class="children-builder-head">
+              <div>
+                <h4>Children in This Household</h4>
+                <p class="muted">Add each child and mark if they are Living, a Newborn, or Deceased.</p>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm" id="addChildRowBtn">+ Add Child</button>
+            </div>
+            <div id="childrenRowsContainer" class="children-rows"></div>
+          </div>
+
+          <div class="field" style="margin-top:14px;">
+            <label for="hhNoteInput">Short Family Note (Optional)</label>
+            <input type="text" id="hhNoteInput" class="input" maxlength="160" placeholder="Optional note (e.g. Hometown or short milestone)" />
+          </div>
+
+          <div class="form-footer">
+            <button type="submit" class="btn btn-primary">Save Household</button>
+          </div>
+        </form>
+
+        <!-- TOOL 2: QUICK DECLARE NEWBORN OR DECEASED -->
+        <div class="tool-panel" id="panel-quickstatus">
+          <div class="panel-header">
+            <div>
+              <h3>Quick Update: Newborn or Deceased</h3>
+              <p class="muted">Select a household below to instantly add a newborn baby or update anyone's Living / Deceased status.</p>
+            </div>
+          </div>
+
+          <div class="field" style="margin-bottom:16px;">
+            <label for="quickHhSelect">Choose Household</label>
+            <select id="quickHhSelect" class="input"></select>
+          </div>
+
+          <div id="quickPeopleList" class="quick-people-list"></div>
+
+          <form id="quickAddBabyForm" class="quick-baby-box">
+            <div class="hp-trap" aria-hidden="true">
+              <input type="text" id="hpQuickBaby" tabindex="-1" autocomplete="off" />
+            </div>
+            <h4>+ Add a Newborn Baby to This Household</h4>
+            <div class="quick-baby-row">
+              <input type="text" id="quickBabyName" class="input" required maxlength="70" placeholder="Baby's full name (e.g. Baby Noah)" />
+              <button type="submit" class="btn btn-primary">Add Newborn</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- TOOL 3: MANAGE PHOTO GALLERY -->
+        <div class="tool-panel" id="panel-photos">
+          <div class="panel-header">
+            <div>
+              <h3>Manage Family Photo Gallery</h3>
+              <p class="muted">Upload new family pictures or delete photos below.</p>
+            </div>
+          </div>
+
+          <form id="uploadGalleryForm" class="upload-box">
+            <div class="hp-trap" aria-hidden="true">
+              <input type="text" id="hpGallery" tabindex="-1" autocomplete="off" />
+            </div>
+            <div class="form-grid">
+              <div class="field span-2">
+                <label for="galFilesInput">Choose Photo(s) (Up to 6 at a time) *</label>
+                <input type="file" id="galFilesInput" class="input" accept="image/*" multiple required />
+              </div>
+              <div class="field">
+                <label for="galCaptionInput">Caption (Optional)</label>
+                <input type="text" id="galCaptionInput" class="input" maxlength="120" placeholder="e.g. Christmas Reunion" />
+              </div>
+              <div class="field">
+                <label for="galYearInput">Year (Optional)</label>
+                <input type="text" id="galYearInput" class="input" maxlength="25" placeholder="e.g. 2026" />
+              </div>
+            </div>
+            <div class="form-footer">
+              <button type="submit" class="btn btn-primary">Upload Photos</button>
+            </div>
+          </form>
+
+          <h4 style="margin:20px 0 10px;">Current Gallery Photos</h4>
+          <div id="managePhotosList" class="manage-photos-grid"></div>
+        </div>
+
+        <!-- TOOL 4: EDIT FAMILY ORIGIN & EXPORT INTRODUCTION PAGE -->
+        <form class="tool-panel" id="panel-origin">
+          <div class="panel-header">
+            <div>
+              <h3>Family Origin &amp; Export Introduction Page</h3>
+              <p class="muted">Update your album title, web summary, and the dedicated Introduction Page printed at the front of your exported Keepsake Album.</p>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="origTitleInput">Family Album Title *</label>
+              <input type="text" id="origTitleInput" class="input" required maxlength="100" />
+            </div>
+            <div class="field">
+              <label for="origHomeInput">Subtitle / Prepared By</label>
+              <input type="text" id="origHomeInput" class="input" maxlength="100" />
+            </div>
+            <div class="field span-2">
+              <label for="origSummaryInput">Short Web Banner Summary</label>
+              <textarea id="origSummaryInput" class="input" rows="2" maxlength="500"></textarea>
+            </div>
+
+            <div class="field span-2" style="margin-top:8px;padding-top:14px;border-top:1px solid var(--border);">
+              <h4 style="margin-bottom:4px;">Exported Album Introduction Page (Page 2 of PDF Book)</h4>
+              <p class="muted">This message prints on its own framed foreword page right after the album cover.</p>
+            </div>
+
+            <div class="field">
+              <label for="origIntroHeadingInput">Introduction Page Heading</label>
+              <input type="text" id="origIntroHeadingInput" class="input" maxlength="90" placeholder="e.g. Introduction &amp; Family Dedication" />
+            </div>
+            <div class="field">
+              <label for="origIntroSignoffInput">Closing Signature</label>
+              <input type="text" id="origIntroSignoffInput" class="input" maxlength="90" placeholder="e.g. Prepared by Luise Yambao (2026)" />
+            </div>
+            <div class="field span-2">
+              <label for="origIntroBodyInput">Introduction Message / Foreword</label>
+              <textarea id="origIntroBodyInput" class="input" rows="5" maxlength="2400" placeholder="Write your introduction, family history, or dedication message for the album..."></textarea>
+            </div>
+          </div>
+
+          <div class="form-footer">
+            <button type="submit" class="btn btn-primary">Save Origin &amp; Introduction</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <!-- Mobile Bottom Nav -->
+  <nav class="mobile-nav no-print" aria-label="Mobile Navigation">
+    <button type="button" class="mob-btn active" data-view="album">Album</button>
+    <button type="button" class="mob-btn" data-view="tree">Family Tree</button>
+    <button type="button" class="mob-btn mob-btn-cta" data-view="fillout">+ Fill Out</button>
+  </nav>
+
+  <!-- Household Detail Drawer -->
+  <aside class="drawer-backdrop no-print hidden" id="hhDrawerBackdrop">
+    <div class="drawer-card" role="dialog" aria-modal="true">
+      <button type="button" class="icon-close" id="closeDrawerBtn" aria-label="Close">&times;</button>
+      <div id="hhDrawerContent"></div>
+    </div>
+  </aside>
+
+  <!-- Photo Lightbox -->
+  <div class="modal-backdrop no-print hidden" id="lightboxBackdrop" role="dialog" aria-modal="true">
+    <div class="lightbox-card">
+      <button type="button" class="icon-close lightbox-close" id="closeLightboxBtn" aria-label="Close">&times;</button>
+      <div class="lightbox-stage">
+        <button type="button" class="lightbox-arrow prev" id="lightboxPrevBtn" aria-label="Previous">&lsaquo;</button>
+        <img id="lightboxImg" src="" alt="" />
+        <button type="button" class="lightbox-arrow next" id="lightboxNextBtn" aria-label="Next">&rsaquo;</button>
+      </div>
+      <div class="lightbox-footer">
+        <div>
+          <strong id="lightboxCaption"></strong>
+          <small id="lightboxYear"></small>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm danger" id="deletePhotoFromLightboxBtn">Delete Photo</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- JSON Share / Merge Modal (JSON ONLY — No Database, No Accidental Reset Button) -->
+  <div class="modal-backdrop no-print hidden" id="jsonModalBackdrop" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-top">
+        <h3>JSON Share &amp; Merge</h3>
+        <button type="button" class="icon-close" id="closeJsonModalBtn" aria-label="Close">&times;</button>
+      </div>
+      <p class="muted" style="margin-bottom:14px;">
+        Relatives can fill out their household, download/share the JSON file, and send it to you. Merging combines households and photos automatically while skipping duplicates.
+      </p>
+
+      <div class="json-actions-stack">
+        <div class="action-box">
+          <strong>1. Export / Send Filled-Out Family File</strong>
+          <p class="muted">Download or share your updated <code>family-data.json</code> file.</p>
+          <button type="button" class="btn btn-primary btn-sm" id="downloadJsonBtn">Download / Share family-data.json</button>
+        </div>
+
+        <div class="action-box">
+          <strong>2. Merge a Relative's JSON File</strong>
+          <p class="muted">Combine a relative's household updates into your album safely (duplicate-protected).</p>
+          <label class="btn btn-outline btn-sm file-upload-btn">
+            Choose Relative's .json File to Merge
+            <input type="file" id="mergeJsonInput" accept=".json,application/json" hidden />
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Aesthetic Keepsake Album Studio & Export Modal -->
+  <div class="modal-backdrop no-print hidden" id="printModalBackdrop" role="dialog" aria-modal="true">
+    <div class="album-studio-modal">
+      <div class="album-studio-toolbar">
+        <div class="studio-title-group">
+          <span class="eyebrow">Heirloom Book Designer</span>
+          <h3>Keepsake Family Album Export</h3>
+        </div>
+
+        <div class="studio-controls">
+          <label class="studio-field">
+            <span>Album Theme</span>
+            <select id="albumThemeSelect" class="input input-sm">
+              <option value="linen">Warm Cream &amp; Antique Gold</option>
+              <option value="sage">Botanical Sage &amp; Ivory</option>
+              <option value="blush">Heirloom Rose &amp; Parchment</option>
+            </select>
+          </label>
+
+          <div class="studio-toggles">
+            <label><input type="checkbox" value="cover" checked /> Cover</label>
+            <label><input type="checkbox" value="intro" checked /> Introduction</label>
+            <label><input type="checkbox" value="households" checked /> Households</label>
+            <label><input type="checkbox" value="tree" checked /> Lineage Chart</label>
+            <label><input type="checkbox" value="gallery" checked /> Photo Gallery</label>
+          </div>
+
+          <div class="studio-btns">
+            <button type="button" class="btn btn-outline btn-sm" id="toggleStudioIntroEditorBtn">&#9998; Edit Intro Text</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="closePrintModalBtn">Close</button>
+            <button type="button" class="btn btn-primary btn-sm" id="confirmPrintBtn">Print / Save Album PDF</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Inline Introduction Editor inside the Export Studio -->
+      <div class="studio-intro-drawer hidden" id="studioIntroDrawer">
+        <div class="studio-intro-grid">
+          <input type="text" id="studioIntroHeading" class="input input-sm" maxlength="90" placeholder="Introduction Heading" />
+          <input type="text" id="studioIntroSignoff" class="input input-sm" maxlength="90" placeholder="Signature (e.g. Prepared by Luise Yambao)" />
+          <textarea id="studioIntroBody" class="input input-sm studio-span-2" rows="3" maxlength="2400" placeholder="Type the introduction message for Page 2 of your exported album..."></textarea>
+        </div>
+      </div>
+
+      <div class="album-studio-preview" id="albumStudioPreview">
+        <p class="studio-tip">Tip: In your print dialog, set Destination to <strong>Save as PDF</strong> and check <strong>Background graphics</strong> to keep all album colors, frames, and ornaments.</p>
+        <div id="albumPreviewMount"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-wrap no-print" id="toastWrap" aria-live="polite"></div>
+  </div><!-- /#webAppShell -->
+
+  <!-- Dedicated Aesthetic Print Book Target (Only visible during Export / PDF Print) -->
+  <div id="keepsakePrintBook" aria-hidden="true"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
