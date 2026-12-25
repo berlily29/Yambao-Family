@@ -2503,20 +2503,29 @@ button, input, select, textarea {
   color: var(--ks-muted);
 }
 
+.ks-cover-emblem {
+  width: 112px;
+  height: 112px;
+  margin-top: 26px;
+  color: var(--ks-foil);
+  opacity: 0.9;
+}
+
 .ks-group-portrait-frame {
-  max-width: 540px;
+  max-width: 100%;
   width: 100%;
   margin: 0 auto;
   background: #fff;
-  padding: 12px 12px 16px;
+  padding: 12px;
   border: 1px solid var(--ks-foil-soft);
-  box-shadow: 0 12px 30px rgba(43, 33, 24, 0.12);
+  box-shadow: 0 12px 30px rgba(43, 33, 24, 0.1);
 }
 
 .ks-group-portrait-frame img {
   width: 100%;
-  aspect-ratio: 16 / 10;
-  object-fit: cover;
+  height: auto;
+  max-height: 410px;
+  object-fit: contain;
   display: block;
 }
 
@@ -2761,8 +2770,10 @@ button, input, select, textarea {
 
 .ks-polaroid-large img {
   width: 100%;
-  aspect-ratio: 4 / 3;
-  object-fit: cover;
+  height: auto;
+  max-height: 300px;
+  object-fit: contain;
+  background: #faf8f4;
   display: block;
 }
 

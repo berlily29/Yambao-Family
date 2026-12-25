@@ -1664,13 +1664,14 @@ function buildKeepsakeAlbumHtml() {
     </section>`;
   };
 
-  // 1. KEEPSAKE COVER PAGE (Only uses real uploaded photos/portraits — clean typographic cover if none uploaded yet)
+  // 1. KEEPSAKE COVER PAGE (Pure Typographic & Botanical Crest Cover — No Photos So Zero Favoritism!)
   if (checked.has('cover')) {
-    const realCoverPhotos = [
-      ...(photos || []).map((p) => p.src),
-      ...sortedHouseholds.map((h) => h.familyPortrait).filter(Boolean),
-      ...sortedHouseholds.flatMap((h) => [h.head?.photo, ...getSpouses(h).map((s) => s.photo)]).filter(Boolean)
-    ].slice(0, 3);
+    const crestEmblemSvg = `<svg class="ks-cover-emblem" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+      <circle cx="60" cy="60" r="54" stroke="currentColor" stroke-width="1.2" stroke-dasharray="4 3"/>
+      <circle cx="60" cy="60" r="46" stroke="currentColor" stroke-width="1"/>
+      <path d="M60 88V44M60 58C48 58 40 49 40 38C51 38 60 47 60 58ZM60 52C72 52 80 43 80 32C69 32 60 41 60 52ZM60 72C49 72 42 65 42 55C52 55 60 62 60 72ZM60 68C71 68 78 61 78 51C68 51 60 58 60 68Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M46 88H74" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </svg>`;
 
     sheets.push(
       wrapSheet(
@@ -1681,13 +1682,7 @@ function buildKeepsakeAlbumHtml() {
           ${origin.homeland ? `<p class="ks-cover-homeland">${escapeHtml(origin.homeland)}</p>` : ''}
           <div class="ks-divider-diamond">&#10022;</div>
           ${origin.summary ? `<p class="ks-cover-story">&ldquo;${escapeHtml(origin.summary)}&rdquo;</p>` : ''}
-          ${
-            realCoverPhotos.length
-              ? `<div class="ks-cover-collage">
-                  ${realCoverPhotos.map((src) => `<div class="ks-polaroid-mini"><img src="${src}" alt="" /></div>`).join('')}
-                </div>`
-              : ''
-          }
+          ${crestEmblemSvg}
           <div class="ks-cover-Ribbon">${sortedHouseholds.length} ${sortedHouseholds.length === 1 ? 'Household' : 'Households'} &middot; ${gensCount} ${gensCount === 1 ? 'Generation' : 'Generations'}</div>
         </div>`,
         origin.homeland || 'Prepared by Luise Yambao (2026)'
