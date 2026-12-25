@@ -483,21 +483,8 @@ function updateCloudUiStatus(status, detailMsg = '') {
   const bannerTitle = document.getElementById('cloudBannerTitle');
   const bannerSub = document.getElementById('cloudBannerSub');
   const syncNowBtn = document.getElementById('syncNowBtn');
-  const setupBox = document.getElementById('cloudSetupBox');
-  const urlInput = document.getElementById('firebaseUrlInput');
 
   if (!dot) return;
-
-  const repoLockedUrl = getRepoCloudUrl();
-  const activeUrl = getActiveCloudUrl();
-
-  if (setupBox) {
-    // Once FIREBASE_DATABASE_URL is saved in the repo, hide setup box for relatives!
-    setupBox.classList.toggle('hidden', Boolean(repoLockedUrl));
-  }
-  if (urlInput && activeUrl && document.activeElement !== urlInput) {
-    urlInput.value = activeUrl;
-  }
 
   dot.className = 'sync-dot';
   banner?.classList.remove('is-connected', 'is-error');
@@ -508,16 +495,12 @@ function updateCloudUiStatus(status, detailMsg = '') {
     compactLbl.textContent = 'Live';
     banner?.classList.add('is-connected');
     if (bannerTitle) {
-      bannerTitle.textContent = repoLockedUrl
-        ? 'Live Family Sync Active (Shared Across Everyone)'
-        : 'Connected in This Browser — Add URL to app.js to Share With Relatives';
+      bannerTitle.textContent = 'Live Family Sync Active (Shared Across Everyone)';
     }
     if (bannerSub) {
       bannerSub.textContent =
         detailMsg ||
-        (repoLockedUrl
-          ? 'Any household, newborn, deceased update, or photo added here automatically updates for all relatives.'
-          : `Connected to ${activeUrl}. Put this URL in FIREBASE_DATABASE_URL inside app.js and git push so relatives connect automatically!`);
+        'Any household, newborn, deceased update, or photo added here automatically updates for all relatives.';
     }
     syncNowBtn?.classList.remove('hidden');
   } else if (status === 'syncing') {
@@ -2252,28 +2235,6 @@ function bindModals() {
     jsonModal.classList.add('hidden');
     lockAppShell();
     showToast('Album locked on this browser.');
-  };
-
-  document.getElementById('saveFirebaseUrlBtn').onclick = async () => {
-    const raw = document.getElementById('firebaseUrlInput').value;
-    const cleanUrl = normalizeFirebaseUrl(raw);
-    if (!cleanUrl) {
-      showToast('Please paste a valid https://...firebaseio.com or ...firebasedatabase.app URL.');
-      return;
-    }
-    localStorage.setItem(CLOUD_URL_KEY, cleanUrl);
-    document.getElementById('firebaseUrlInput').value = cleanUrl;
-    await syncWithCloud({ forcePush: true, showToastOnSuccess: true });
-  };
-
-  document.getElementById('copyFirebaseRulesBtn').onclick = async () => {
-    const rulesText = document.getElementById('firebaseRulesPre').textContent;
-    try {
-      await navigator.clipboard.writeText(rulesText);
-      showToast('Copied Firebase Rules to clipboard!');
-    } catch (_) {
-      showToast('Select and copy the rules box manually.');
-    }
   };
 
   document.getElementById('downloadJsonBtn').onclick = async () => {
