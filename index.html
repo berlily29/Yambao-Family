@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=9" />
 </head>
 <body>
   <div id="webAppShell">
@@ -241,40 +241,81 @@
               <input type="text" id="hhNameInput" class="input" required maxlength="90" placeholder="e.g. Bong Yambao's Household" />
             </div>
 
-            <!-- Head of Household -->
             <div class="field">
-              <label for="hhHeadName">Head of Household (Husband / Wife / Parent) *</label>
-              <input type="text" id="hhHeadName" class="input" required maxlength="70" placeholder="e.g. Bong Yambao" />
-            </div>
-            <div class="field">
-              <label for="hhHeadStatus">Status</label>
-              <select id="hhHeadStatus" class="input">
-                <option value="living">Living</option>
-                <option value="deceased">Deceased</option>
-              </select>
+              <label for="hhAddressInput">Home Address</label>
+              <input type="text" id="hhAddressInput" class="input" maxlength="140" placeholder="e.g. San Fernando, Pampanga" />
             </div>
 
-            <!-- Spouses / Partners List (Supports 1st Wife/Husband, 2nd Wife/Husband, etc.) -->
+            <div class="field">
+              <label for="hhPhoneInput">Telephone / Contact Number</label>
+              <input type="tel" id="hhPhoneInput" class="input" maxlength="45" placeholder="e.g. +63 917 123 4567" />
+            </div>
+
+            <!-- PRIMARY PHOTO: GROUP FAMILY PORTRAIT (WITH FALLBACK TO INDIVIDUAL PORTRAITS IF UNAVAILABLE) -->
+            <div class="field span-2">
+              <div class="portrait-mode-card">
+                <div class="portrait-mode-header">
+                  <div>
+                    <h4>Family Portrait *</h4>
+                    <p class="muted">Upload a <strong>Group Family Portrait</strong> first. Only switch to Individual Portraits if a group photo is unavailable.</p>
+                  </div>
+                  <div class="portrait-mode-pills" role="radiogroup" aria-label="Portrait Mode">
+                    <button type="button" class="pm-pill active" data-portrait-mode="group">Group Family Portrait</button>
+                    <button type="button" class="pm-pill" data-portrait-mode="individual">Unavailable &rarr; Use Individual</button>
+                  </div>
+                </div>
+
+                <div id="groupPortraitUploadArea">
+                  <input type="file" id="hhPortraitInput" class="input" accept="image/*" />
+                  <div class="portrait-preview hidden" id="hhPortraitPreviewWrap">
+                    <img id="hhPortraitPreviewImg" src="" alt="Family portrait preview" />
+                    <button type="button" class="btn btn-ghost btn-sm" id="removeHhPortraitBtn">Remove Group Portrait</button>
+                  </div>
+                </div>
+
+                <p class="portrait-fallback-hint hidden" id="individualPortraitHint">
+                  &#128247; Upload individual portraits below for the <strong>Head of Household</strong> and each <strong>Wife / Husband</strong> (e.g. Husband + 2 Wives = 3 individual portraits).
+                </p>
+              </div>
+            </div>
+
+            <!-- Head of Household (Individual Portrait slot appears when Group Portrait is unavailable) -->
+            <div class="field span-2">
+              <div class="subbuilder-box">
+                <div class="children-builder-head" style="margin-bottom:8px;">
+                  <div>
+                    <h4>Head of Household (Husband / Wife / Parent) *</h4>
+                  </div>
+                </div>
+                <div class="head-builder-row single-photo-hidden" id="headBuilderRow">
+                  <div class="mini-avatar-upload individual-photo-slot hidden">
+                    <img id="hhHeadPhotoPreview" class="mini-avatar-img" src="" alt="Head portrait" />
+                    <label class="btn btn-outline btn-sm file-upload-btn">
+                      &#128247; Photo
+                      <input type="file" id="hhHeadPhotoInput" accept="image/*" hidden />
+                    </label>
+                    <button type="button" class="btn btn-ghost btn-sm danger hidden" id="clearHeadPhotoBtn" title="Remove photo">&times;</button>
+                  </div>
+                  <input type="text" id="hhHeadName" class="input input-sm" required maxlength="70" placeholder="Full name (e.g. Florencio Silva Yambao)" />
+                  <select id="hhHeadStatus" class="input input-sm">
+                    <option value="living">Living</option>
+                    <option value="deceased">Deceased</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- Spouses / Partners List -->
             <div class="field span-2">
               <div class="subbuilder-box">
                 <div class="children-builder-head">
                   <div>
-                    <h4>Wife / Husband / Partners</h4>
-                    <p class="muted">Supports single spouse or 1st &amp; 2nd wife/husband. When 2+ partners are listed, you can tag which partner each child is with.</p>
+                    <h4>Wife / Husband / Partners (1st Wife, 2nd Wife, etc.)</h4>
+                    <p class="muted">Supports single spouse or 1st &amp; 2nd wife/husband. With 2+ partners, you can tag each child's mother/father below.</p>
                   </div>
                   <button type="button" class="btn btn-outline btn-sm" id="addSpouseRowBtn">+ Add 2nd Wife / Husband</button>
                 </div>
                 <div id="spousesRowsContainer" class="children-rows"></div>
-              </div>
-            </div>
-
-            <!-- Family Portrait -->
-            <div class="field span-2">
-              <label for="hhPortraitInput">Family Portrait Photo (Optional — shown on Household card &amp; tree)</label>
-              <input type="file" id="hhPortraitInput" class="input" accept="image/*" />
-              <div class="portrait-preview hidden" id="hhPortraitPreviewWrap">
-                <img id="hhPortraitPreviewImg" src="" alt="Family portrait preview" />
-                <button type="button" class="btn btn-ghost btn-sm" id="removeHhPortraitBtn">Remove Portrait</button>
               </div>
             </div>
           </div>
@@ -536,6 +577,6 @@
   <!-- Dedicated Aesthetic Print Book Target (Only visible during Export / PDF Print) -->
   <div id="keepsakePrintBook" aria-hidden="true"></div>
 
-  <script src="./app.js"></script>
+  <script src="./app.js?v=9"></script>
 </body>
 </html>
