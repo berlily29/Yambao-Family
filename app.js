@@ -2478,18 +2478,59 @@ function bindModals() {
   const themeSelect = document.getElementById('albumThemeSelect');
   const introDrawer = document.getElementById('studioIntroDrawer');
 
+  const fitExportTreeLayouts = () => {
+    const previewMount = document.getElementById('albumPreviewMount');
+    const printBook = document.getElementById('keepsakePrintBook');
+    if (!previewMount) return;
+
+    const maxW = 685;
+    const maxH = 735;
+
+    previewMount.querySelectorAll('.ks-tree-sizer').forEach((sizer) => {
+      const scaleEl = sizer.querySelector('.ks-tree-scale');
+      if (!scaleEl) return;
+
+      sizer.style.width = 'auto';
+      sizer.style.height = 'auto';
+      scaleEl.style.transform = 'none';
+      scaleEl.style.width = 'max-content';
+
+      const natW = Math.max(1, scaleEl.scrollWidth);
+      const natH = Math.max(1, scaleEl.scrollHeight);
+      const ratio = Math.min(1, maxW / natW, maxH / natH);
+
+      scaleEl.style.width = `${natW}px`;
+      scaleEl.style.transformOrigin = 'top left';
+      scaleEl.style.transform = `scale(${ratio.toFixed(4)})`;
+      sizer.style.width = `${Math.ceil(natW * ratio)}px`;
+      sizer.style.height = `${Math.ceil(natH * ratio)}px`;
+    });
+
+    if (printBook) {
+      printBook.innerHTML = previewMount.innerHTML;
+    }
+  };
+
   const refreshAlbumStudioPreview = () => {
     const html = buildKeepsakeAlbumHtml();
-    document.getElementById('albumPreviewMount').innerHTML = html;
-    document.getElementById('keepsakePrintBook').innerHTML = html;
+    const previewMount = document.getElementById('albumPreviewMount');
+    previewMount.innerHTML = html;
+    fitExportTreeLayouts();
+
+    // Re-fit once any portrait images inside the tree finish decoding
+    previewMount.querySelectorAll('.ks-tree-scale img').forEach((img) => {
+      if (!img.complete) {
+        img.addEventListener('load', fitExportTreeLayouts, { once: true });
+      }
+    });
   };
 
   document.getElementById('openPrintModalBtn').onclick = () => {
     document.getElementById('studioIntroHeading').value = state.data.origin.introHeading || 'Introduction & Family Dedication';
     document.getElementById('studioIntroSignoff').value = state.data.origin.introSignoff || state.data.origin.homeland || '';
     document.getElementById('studioIntroBody').value = state.data.origin.introBody || '';
-    refreshAlbumStudioPreview();
     printModal.classList.remove('hidden');
+    refreshAlbumStudioPreview();
   };
 
   document.getElementById('toggleStudioIntroEditorBtn').onclick = () => {
@@ -2685,9 +2726,11 @@ function buildKeepsakeAlbumHtml() {
         : `<div class="ks-profile-note">No children recorded in this household yet.</div>`;
 
       if (checked.has('households')) {
+        const densityClass =
+          kids.length >= 11 ? 'density-compact' : kids.length >= 7 ? 'density-medium' : '';
         sheets.push(
           wrapSheet(
-            `<div class="ks-fullpage-profile">
+            `<div class="ks-fullpage-profile ${densityClass}">
               <div class="ks-profile-masthead">
                 ${ornamentSvg}
                 <div><span class="ks-gen-pill">${ordinalGen(Number(hh.generation) || 1)} &middot; Household Profile</span></div>
@@ -2765,23 +2808,101 @@ function buildKeepsakeAlbumHtml() {
     });
   }
 
-  // 3. HEIRLOOM FAMILY LINEAGE CHART PAGE
+  // 3. HEIRLOOM FAMILY LINEAGE CHART PAGE(S) (Auto-fitted to page bounds & paginated by branch when large!)
   if (checked.has('tree') && sortedHouseholds.length) {
-    const scale = sortedHouseholds.length > 4 ? 0.68 : sortedHouseholds.length > 2 ? 0.78 : 0.92;
-    sheets.push(
-      wrapSheet(`
-        <div class="ks-page-header">
-          <span class="ks-script-overline">Generations Connected</span>
-          <h2>Family Lineage Tree</h2>
-          <p>Tracing our households and descendants across generations</p>
-        </div>
-        <div class="ks-tree-wrap">
-          <div class="ks-tree-scale" style="transform:scale(${scale});">
-            ${buildHeirloomTreeMarkup(sortedHouseholds)}
+    const collectDescendants = (rootId) => {
+      const result = [];
+      const queue = [rootId];
+      const seen = new Set([rootId]);
+      while (queue.length) {
+        const curId = queue.shift();
+        const curHh = sortedHouseholds.find((x) => x.id === curId);
+        if (curHh) result.push(curHh);
+        sortedHouseholds.forEach((cand) => {
+          if (!seen.has(cand.id) && cand.parentHouseholdId === curId) {
+            seen.add(cand.id);
+            queue.push(cand.id);
+          }
+        });
+      }
+      return result;
+    };
+
+    const hasDeepBranches =
+      sortedHouseholds.length > 8 &&
+      sortedHouseholds.some((h) => (Number(h.generation) || 1) >= 3);
+
+    if (!hasDeepBranches) {
+      sheets.push(
+        wrapSheet(
+          `
+          <div class="ks-page-header">
+            <span class="ks-script-overline">Generations Connected</span>
+            <h2>Family Lineage Tree</h2>
+            <p>Tracing our households and descendants across generations</p>
           </div>
-        </div>
-      `)
-    );
+          <div class="ks-tree-wrap">
+            <div class="ks-tree-sizer">
+              <div class="ks-tree-scale">
+                ${buildHeirloomTreeMarkup(sortedHouseholds)}
+              </div>
+            </div>
+          </div>
+        `,
+          `${familyTitle} · Family Lineage Tree`
+        )
+      );
+    } else {
+      // Sheet A: Founding 1st & 2nd Generation Overview
+      const overviewSet = sortedHouseholds.filter((h) => (Number(h.generation) || 1) <= 2);
+      if (overviewSet.length) {
+        sheets.push(
+          wrapSheet(
+            `
+            <div class="ks-page-header">
+              <span class="ks-script-overline">Founding Roots &amp; Branches</span>
+              <h2>Family Lineage Overview</h2>
+              <p>1st &amp; 2nd Generation Households</p>
+            </div>
+            <div class="ks-tree-wrap">
+              <div class="ks-tree-sizer">
+                <div class="ks-tree-scale">
+                  ${buildHeirloomTreeMarkup(overviewSet)}
+                </div>
+              </div>
+            </div>
+          `,
+            `${familyTitle} · Lineage Overview`
+          )
+        );
+      }
+
+      // Subsequent Sheets: Each 2nd-Generation Household that has 3rd+ Generation Descendants
+      const gen2Roots = sortedHouseholds.filter((h) => (Number(h.generation) || 1) === 2);
+      gen2Roots.forEach((branchRoot) => {
+        const branchList = collectDescendants(branchRoot.id);
+        if (branchList.length <= 1) return; // Already shown completely on Overview sheet
+        sheets.push(
+          wrapSheet(
+            `
+            <div class="ks-page-header">
+              <span class="ks-script-overline">Family Branch Lineage</span>
+              <h2>${escapeHtml(branchRoot.householdName)} Branch</h2>
+              <p>Descendants across generations</p>
+            </div>
+            <div class="ks-tree-wrap">
+              <div class="ks-tree-sizer">
+                <div class="ks-tree-scale">
+                  ${buildHeirloomTreeMarkup(branchList)}
+                </div>
+              </div>
+            </div>
+          `,
+            `${branchRoot.householdName} · Lineage Branch`
+          )
+        );
+      });
+    }
   }
 
   // 4. GENERAL FAMILY SCRAPBOOK GALLERY SPREADS AT THE END OF THE EXPORTED BOOK
