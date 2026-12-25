@@ -12,39 +12,47 @@
 </head>
 <body>
   <div id="webAppShell">
-  <!-- Friendly Top Bar -->
+  <!-- Top Header: Row 1 = Family Title + Actions -->
   <header class="site-header no-print">
     <div class="header-inner">
       <div class="brand" id="brandHomeBtn" role="button" tabindex="0">
         <div class="brand-badge" aria-hidden="true">&#127969;</div>
-        <div>
+        <div class="brand-copy">
           <h1 class="brand-title" id="headerFamilyName">Consolacion Jurado &amp; Florencio Yambao Sr. Family Album</h1>
           <span class="brand-sub" id="headerHomeland">Prepared by Luise Yambao (2026)</span>
         </div>
       </div>
 
+      <div class="header-actions">
+        <button type="button" class="btn btn-ghost btn-sm hidden" id="undoBtn" title="Undo last change">&#8630; Undo</button>
+        <button type="button" class="btn btn-outline btn-sm" id="openJsonModalBtn">
+          <span class="label-full">JSON Share / Merge</span>
+          <span class="label-compact">JSON Share</span>
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" id="openPrintModalBtn">
+          <span class="label-full">&#10024; Export Keepsake Album</span>
+          <span class="label-compact">&#10024; Export Album</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Sub-Bar: Navigation Tabs + Family Summary Strip -->
+  <section class="summary-strip no-print" aria-label="Navigation and Family Summary">
+    <div class="container summary-bar-inner">
       <nav class="main-nav" aria-label="Views">
         <button type="button" class="nav-btn active" data-view="album">Family Album</button>
         <button type="button" class="nav-btn" data-view="tree">Family Tree</button>
         <button type="button" class="nav-btn nav-btn-cta" data-view="fillout">+ Fill Out Family</button>
       </nav>
 
-      <div class="header-actions">
-        <button type="button" class="btn btn-ghost btn-sm hidden" id="undoBtn" title="Undo last change">&#8630; Undo</button>
-        <button type="button" class="btn btn-outline btn-sm" id="openJsonModalBtn">JSON Share / Merge</button>
-        <button type="button" class="btn btn-primary btn-sm" id="openPrintModalBtn">&#10024; Export Keepsake Album</button>
+      <div class="summary-pills">
+        <span class="pill"><strong id="statHouseholds">0</strong> Households</span>
+        <span class="pill"><strong id="statGenerations">0</strong> Generations</span>
+        <span class="pill pill-newborn"><strong id="statNewborns">0</strong> Newborns</span>
+        <span class="pill pill-deceased"><strong id="statDeceased">0</strong> Deceased</span>
+        <span class="pill"><strong id="statPhotos">0</strong> Gallery Photos</span>
       </div>
-    </div>
-  </header>
-
-  <!-- Simple Family Summary Strip -->
-  <section class="summary-strip no-print" aria-label="Family Summary">
-    <div class="container summary-inner">
-      <span class="pill"><strong id="statHouseholds">0</strong> Households</span>
-      <span class="pill"><strong id="statGenerations">0</strong> Generations</span>
-      <span class="pill pill-newborn"><strong id="statNewborns">0</strong> Newborns</span>
-      <span class="pill pill-deceased"><strong id="statDeceased">0</strong> Deceased</span>
-      <span class="pill"><strong id="statPhotos">0</strong> Gallery Photos</span>
     </div>
   </section>
 
