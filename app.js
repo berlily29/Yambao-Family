@@ -2301,26 +2301,6 @@ function bindModals() {
     showToast('Saved family-data.json!');
   };
 
-  document.getElementById('mergeJsonInput').addEventListener('change', (e) => {
-    const f = e.target.files[0];
-    if (!f) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      try {
-        const incoming = JSON.parse(ev.target.result);
-        const res = mergeIncomingJson(incoming);
-        saveLocal();
-        renderAll();
-        jsonModal.classList.add('hidden');
-        showToast(`Merged ${res.added} new & ${res.updated} updated households, plus ${res.photos} photo(s)!`);
-      } catch (_) {
-        showToast('Invalid JSON file.');
-      }
-      e.target.value = '';
-    };
-    reader.readAsText(f);
-  });
-
   // Aesthetic Keepsake Album Studio & PDF Export Modal
   const printModal = document.getElementById('printModalBackdrop');
   const themeSelect = document.getElementById('albumThemeSelect');
