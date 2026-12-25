@@ -1161,8 +1161,8 @@ function loadHouseholdIntoForm(hhId) {
   document.getElementById('hhDuplicateAlert').classList.add('hidden');
 }
 
-/* Pre-fill a brand-new next-generation household from a grown child! */
-function startHouseholdFromChild(parentHhId, childName) {
+/* Pre-fill a brand-new next-generation household from a grown child (living or deceased)! */
+function startHouseholdFromChild(parentHhId, childName = '', childStatus = 'living') {
   const parentHh = getHousehold(parentHhId);
   closeDrawer();
   resetHouseholdForm();
@@ -1171,9 +1171,17 @@ function startHouseholdFromChild(parentHhId, childName) {
 
   document.getElementById('hhParentSelect').value = parentHhId;
   document.getElementById('hhGenerationSelect').value = String(Math.min(6, (Number(parentHh?.generation) || 1) + 1));
-  document.getElementById('hhHeadName').value = childName;
-  document.getElementById('hhNameInput').value = `${childName}'s Household`;
-  document.querySelector('#spousesRowsContainer .spouse-name-input')?.focus();
+
+  if (childName) {
+    document.getElementById('hhHeadName').value = childName;
+    document.getElementById('hhHeadStatus').value = childStatus === 'deceased' ? 'deceased' : 'living';
+    document.getElementById('hhNameInput').value = `${childName}'s Household`;
+    syncHeadAvatarPreview();
+    refreshChildUnionDropdowns();
+    document.querySelector('#spousesRowsContainer .spouse-name-input')?.focus();
+  } else {
+    document.getElementById('hhHeadName')?.focus();
+  }
 }
 
 function resetHouseholdForm() {
@@ -1400,19 +1408,24 @@ function openHouseholdDrawer(hhId) {
       ${
         kids.length
           ? kids
-              .map(
-                (c) => `<div class="drawer-child-row">
+              .map((c) => {
+                const existingChildHh = (state.data.households || []).find(
+                  (other) => other.id !== hh.id && normKey(other.head?.name) === normKey(c.name)
+                );
+                let actionBtnHtml = '';
+                if (existingChildHh) {
+                  actionBtnHtml = `<button type="button" class="btn btn-outline btn-sm" data-open-child-hh="${escapeHtml(existingChildHh.id)}">View Household</button>`;
+                } else if (c.status !== 'newborn') {
+                  actionBtnHtml = `<button type="button" class="btn btn-outline btn-sm" data-branch-child="${escapeHtml(c.name)}" data-branch-status="${escapeHtml(c.status || 'living')}">+ Their Household</button>`;
+                }
+                return `<div class="drawer-child-row">
                   <div>
                     <strong>${escapeHtml(c.name)}</strong>${c.unionLabel ? ` <small class="muted">(${escapeHtml(c.unionLabel)})</small>` : ''}
                     <div style="margin-top:2px;">${statusBadgeHtml(c.status || 'living')}</div>
                   </div>
-                  ${
-                    c.status === 'living'
-                      ? `<button type="button" class="btn btn-outline btn-sm" data-branch-child="${escapeHtml(c.name)}">+ Their Household</button>`
-                      : ''
-                  }
-                </div>`
-              )
+                  ${actionBtnHtml}
+                </div>`;
+              })
               .join('')
           : `<p class="muted">No children listed yet.</p>`
       }
@@ -1420,6 +1433,7 @@ function openHouseholdDrawer(hhId) {
 
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
       <button type="button" class="btn btn-primary btn-sm" id="drawerEditHhBtn">Edit Household / Portrait</button>
+      <button type="button" class="btn btn-outline btn-sm" id="drawerAddBranchHhBtn">+ Add Child Household</button>
       <button type="button" class="btn btn-outline btn-sm" id="drawerQuickStatusBtn">Update Newborn / Deceased</button>
       <button type="button" class="btn btn-ghost btn-sm danger" id="drawerDeleteHhBtn">Delete Household</button>
     </div>
@@ -1428,6 +1442,7 @@ function openHouseholdDrawer(hhId) {
   document.getElementById('hhDrawerBackdrop').classList.remove('hidden');
 
   document.getElementById('drawerEditHhBtn').onclick = () => loadHouseholdIntoForm(hh.id);
+  document.getElementById('drawerAddBranchHhBtn').onclick = () => startHouseholdFromChild(hh.id, '', 'living');
   document.getElementById('drawerQuickStatusBtn').onclick = () => {
     closeDrawer();
     openFillTool('quickstatus');
@@ -1448,7 +1463,11 @@ function openHouseholdDrawer(hhId) {
   };
 
   document.querySelectorAll('[data-branch-child]').forEach((btn) => {
-    btn.onclick = () => startHouseholdFromChild(hh.id, btn.dataset.branchChild);
+    btn.onclick = () => startHouseholdFromChild(hh.id, btn.dataset.branchChild, btn.dataset.branchStatus || 'living');
+  });
+
+  document.querySelectorAll('[data-open-child-hh]').forEach((btn) => {
+    btn.onclick = () => openHouseholdDrawer(btn.dataset.openChildHh);
   });
 }
 
