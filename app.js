@@ -16,6 +16,7 @@ const FIREBASE_DATABASE_URL = 'https://yambao-family-web-app-default-rtdb.asia-s
 const STORAGE_KEY = 'family_households_album_v6';
 const CLOUD_URL_KEY = 'family_households_firebase_url_v1';
 const PASSCODE_STORAGE_KEY = 'family_households_access_code_v1';
+const MAX_HH_GALLERY = 8;
 
 const FALLBACK_DATA = {
   meta: { version: 6, updatedAt: '2026-12-25T14:50:00.000Z', deletedIds: {} },
@@ -49,7 +50,9 @@ const state = {
   treeZoom: 1,
   pendingPortrait: '',
   pendingHeadPhoto: '',
+  pendingHhGallery: [],
   lightboxIndex: 0,
+  lightboxScope: { type: 'general', hhId: '' },
   undoStack: [],
   lastSaveAt: 0
 };
@@ -417,6 +420,15 @@ function sanitizeAlbumDataset(raw) {
       head: { name: '', status: 'living', photo: '', ...(h.head || {}) },
       spouses: toArraySafe(h.spouses).length ? toArraySafe(h.spouses) : getSpouses(h),
       children: toArraySafe(h.children),
+      gallery: toArraySafe(h.gallery)
+        .filter((p) => p && p.src)
+        .slice(0, MAX_HH_GALLERY)
+        .map((p) => ({
+          id: p.id || 'hph-' + Math.random().toString(36).slice(2, 8),
+          src: p.src,
+          caption: p.caption || '',
+          year: p.year || ''
+        })),
       updatedAt: h.updatedAt || ''
     }));
 
@@ -853,11 +865,12 @@ function renderSummaryAndOrigin() {
     });
   });
 
+  const hhPhotosTotal = households.reduce((sum, h) => sum + (h.gallery?.length || 0), 0);
   document.getElementById('statHouseholds').textContent = households.length;
   document.getElementById('statGenerations').textContent = gens.size;
   document.getElementById('statNewborns').textContent = newbornCount;
   document.getElementById('statDeceased').textContent = deceasedCount;
-  document.getElementById('statPhotos').textContent = (photos || []).length;
+  document.getElementById('statPhotos').textContent = (photos || []).length + hhPhotosTotal;
 }
 
 function statusBadgeHtml(status) {
@@ -1002,6 +1015,20 @@ function renderAlbumHouseholds() {
                         : `<span class="muted" style="font-size:0.78rem;">No children listed</span>`
                     }
                   </div>
+                  ${
+                    (h.gallery || []).length
+                      ? `<div class="hh-mini-gallery-strip">
+                          <div class="hh-mini-thumbs">
+                            ${h.gallery
+                              .slice(0, 4)
+                              .map((gp) => `<img src="${gp.src}" alt="${escapeHtml(gp.caption || 'Household memory')}" loading="lazy" />`)
+                              .join('')}
+                            ${h.gallery.length > 4 ? `<span class="hh-mini-more">+${h.gallery.length - 4}</span>` : ''}
+                          </div>
+                          <span class="hh-mini-gallery-label">&#128247; ${h.gallery.length} ${h.gallery.length === 1 ? 'Photo' : 'Photos'}</span>
+                        </div>`
+                      : ''
+                  }
                 </div>
               </div>`;
             })
@@ -1360,9 +1387,19 @@ function bindNavigation() {
       return;
     }
 
+    const hhPhotoEl = e.target.closest('[data-hh-photo-idx]');
+    if (hhPhotoEl) {
+      e.stopPropagation();
+      openLightbox(Number(hhPhotoEl.dataset.hhPhotoIdx), {
+        type: 'household',
+        hhId: hhPhotoEl.dataset.hhPhotoOwner
+      });
+      return;
+    }
+
     const photoCard = e.target.closest('[data-photo-idx]');
     if (photoCard) {
-      openLightbox(Number(photoCard.dataset.photoIdx));
+      openLightbox(Number(photoCard.dataset.photoIdx), { type: 'general', hhId: '' });
       return;
     }
 
@@ -1541,11 +1578,79 @@ function syncHeadAvatarPreview() {
   }
 }
 
+function renderHhGalleryBuilder() {
+  const grid = document.getElementById('hhGalleryBuilderGrid');
+  const badge = document.getElementById('hhGalleryCountBadge');
+  const uploadLbl = document.getElementById('hhGalleryUploadLabel');
+  if (!grid) return;
+
+  const items = state.pendingHhGallery || [];
+  if (badge) badge.textContent = `${items.length} / ${MAX_HH_GALLERY} photos`;
+  if (uploadLbl) uploadLbl.classList.toggle('hidden', items.length >= MAX_HH_GALLERY);
+
+  if (!items.length) {
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;padding:12px;">No personal household photos added yet (optional &mdash; up to ${MAX_HH_GALLERY} photos).</div>`;
+    return;
+  }
+
+  grid.innerHTML = items
+    .map(
+      (ph, idx) => `<div class="manage-photo-card" data-hh-gal-idx="${idx}">
+        <div class="manage-photo-thumb-wrap">
+          <img src="${ph.src}" alt="${escapeHtml(ph.caption || 'Household photo')}" />
+          <span class="manage-photo-num">#${String(idx + 1).padStart(2, '0')}</span>
+        </div>
+        <div class="manage-photo-fields">
+          <input type="text" class="input input-sm hh-gal-cap" maxlength="120" placeholder="Caption (optional)" value="${escapeHtml(ph.caption || '')}" />
+          <input type="text" class="input input-sm hh-gal-year" maxlength="25" placeholder="Year / Date (optional)" value="${escapeHtml(ph.year || '')}" />
+        </div>
+        <div class="manage-photo-bar">
+          <div class="manage-order-btns">
+            <button type="button" class="btn btn-outline btn-sm" data-hh-gal-move="${idx}" data-dir="-1" ${idx === 0 ? 'disabled' : ''} title="Move earlier">&larr;</button>
+            <button type="button" class="btn btn-outline btn-sm" data-hh-gal-move="${idx}" data-dir="1" ${idx === items.length - 1 ? 'disabled' : ''} title="Move later">&rarr;</button>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm danger" data-hh-gal-del="${idx}">Remove</button>
+        </div>
+      </div>`
+    )
+    .join('');
+
+  grid.querySelectorAll('[data-hh-gal-idx]').forEach((card) => {
+    const i = Number(card.dataset.hhGalIdx);
+    card.querySelector('.hh-gal-cap').addEventListener('input', (ev) => {
+      if (state.pendingHhGallery[i]) state.pendingHhGallery[i].caption = ev.target.value;
+    });
+    card.querySelector('.hh-gal-year').addEventListener('input', (ev) => {
+      if (state.pendingHhGallery[i]) state.pendingHhGallery[i].year = ev.target.value;
+    });
+  });
+
+  grid.querySelectorAll('[data-hh-gal-move]').forEach((btn) => {
+    btn.onclick = () => {
+      const idx = Number(btn.dataset.hhGalMove);
+      const target = idx + Number(btn.dataset.dir);
+      if (target >= 0 && target < state.pendingHhGallery.length) {
+        const [moved] = state.pendingHhGallery.splice(idx, 1);
+        state.pendingHhGallery.splice(target, 0, moved);
+        renderHhGalleryBuilder();
+      }
+    };
+  });
+
+  grid.querySelectorAll('[data-hh-gal-del]').forEach((btn) => {
+    btn.onclick = () => {
+      state.pendingHhGallery.splice(Number(btn.dataset.hhGalDel), 1);
+      renderHhGalleryBuilder();
+    };
+  });
+}
+
 function bindHouseholdForm() {
   syncHeadAvatarPreview();
   addSpouseRow();
   addChildRow();
   setPortraitMode('group');
+  renderHhGalleryBuilder();
 
   document.querySelectorAll('[data-portrait-mode]').forEach((btn) => {
     btn.addEventListener('click', () => setPortraitMode(btn.dataset.portraitMode));
@@ -1649,6 +1754,38 @@ function bindHouseholdForm() {
     document.getElementById('hhPortraitPreviewWrap').classList.add('hidden');
   };
 
+  document.getElementById('hhGalleryFilesInput').addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    const remaining = MAX_HH_GALLERY - state.pendingHhGallery.length;
+    if (remaining <= 0) {
+      showToast(`Each household can have up to ${MAX_HH_GALLERY} personal gallery photos.`);
+      e.target.value = '';
+      return;
+    }
+    if (files.length > remaining) {
+      showToast(`Adding the first ${remaining} photo(s) (maximum ${MAX_HH_GALLERY} per household).`);
+    }
+
+    const existingFp = new Set(state.pendingHhGallery.map((p) => photoFingerprint(p.src)));
+    for (const f of files.slice(0, remaining)) {
+      try {
+        const src = await compressImage(f, 920, 0.8);
+        const fp = photoFingerprint(src);
+        if (existingFp.has(fp)) continue;
+        existingFp.add(fp);
+        state.pendingHhGallery.push({
+          id: 'hph-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+          src,
+          caption: f.name.replace(/\.[^.]+$/, ''),
+          year: ''
+        });
+      } catch (_) {}
+    }
+    e.target.value = '';
+    renderHhGalleryBuilder();
+  });
+
   document.getElementById('cancelHhEditBtn').onclick = resetHouseholdForm;
 
   document.getElementById('panel-household').addEventListener('submit', (e) => {
@@ -1662,7 +1799,27 @@ function bindHouseholdForm() {
     const spouses = collectFormSpouses();
     const note = document.getElementById('hhNoteInput').value.trim();
 
-    if (!checkAntiSpam('hpHousehold', householdName, address, phone, headName, ...spouses.map((s) => s.name), note)) return;
+    const cleanHhGallery = (state.pendingHhGallery || []).slice(0, MAX_HH_GALLERY).map((p) => ({
+      id: p.id || 'hph-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      src: p.src,
+      caption: String(p.caption || '').trim(),
+      year: String(p.year || '').trim()
+    }));
+
+    if (
+      !checkAntiSpam(
+        'hpHousehold',
+        householdName,
+        address,
+        phone,
+        headName,
+        ...spouses.map((s) => s.name),
+        note,
+        ...cleanHhGallery.map((p) => `${p.caption} ${p.year}`)
+      )
+    ) {
+      return;
+    }
 
     if (editId && createsHouseholdCycle(editId, parentHouseholdId)) {
       showToast('Cannot set a child household as its own parent household.');
@@ -1706,6 +1863,7 @@ function bindHouseholdForm() {
       },
       spouses: useGroupPortrait ? spouses.map((s) => ({ ...s, photo: '' })) : spouses,
       children,
+      gallery: cleanHhGallery,
       note,
       updatedAt: new Date().toISOString()
     };
@@ -1768,6 +1926,8 @@ function loadHouseholdIntoForm(hhId) {
   } else {
     addChildRow();
   }
+  state.pendingHhGallery = toArraySafe(hh.gallery).map((p) => ({ ...p }));
+  renderHhGalleryBuilder();
   document.getElementById('hhDuplicateAlert').classList.add('hidden');
 }
 
@@ -1803,8 +1963,10 @@ function resetHouseholdForm() {
   document.getElementById('hhPortraitPreviewWrap').classList.add('hidden');
   state.pendingPortrait = '';
   state.pendingHeadPhoto = '';
+  state.pendingHhGallery = [];
   syncHeadAvatarPreview();
   setPortraitMode('group');
+  renderHhGalleryBuilder();
   document.getElementById('spousesRowsContainer').innerHTML = '';
   document.getElementById('childrenRowsContainer').innerHTML = '';
   addSpouseRow();
@@ -2052,8 +2214,26 @@ function openHouseholdDrawer(hhId) {
       }
     </div>
 
+    <div style="margin-bottom:16px;">
+      <div class="hh-children-label" style="margin-bottom:6px;">Personal Household Gallery (${(hh.gallery || []).length} / ${MAX_HH_GALLERY})</div>
+      ${
+        (hh.gallery || []).length
+          ? `<div class="drawer-hh-gallery-grid">
+              ${hh.gallery
+                .map(
+                  (gp, gIdx) => `<div class="drawer-hh-photo" data-hh-photo-idx="${gIdx}" data-hh-photo-owner="${escapeHtml(hh.id)}">
+                    <img src="${gp.src}" alt="${escapeHtml(gp.caption || 'Household memory')}" loading="lazy" />
+                    <div class="drawer-hh-photo-cap">${escapeHtml(gp.caption || gp.year || `Photo #${gIdx + 1}`)}</div>
+                  </div>`
+                )
+                .join('')}
+            </div>`
+          : `<p class="muted" style="font-size:0.8rem;">No personal household photos yet &mdash; click <strong>Edit Household / Photos</strong> below to add 4&ndash;8 memories.</p>`
+      }
+    </div>
+
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      <button type="button" class="btn btn-primary btn-sm" id="drawerEditHhBtn">Edit Household / Portrait</button>
+      <button type="button" class="btn btn-primary btn-sm" id="drawerEditHhBtn">Edit Household / Photos</button>
       <button type="button" class="btn btn-outline btn-sm" id="drawerAddBranchHhBtn">+ Add Child Household</button>
       <button type="button" class="btn btn-outline btn-sm" id="drawerQuickStatusBtn">Update Newborn / Deceased</button>
       <button type="button" class="btn btn-ghost btn-sm danger" id="drawerDeleteHhBtn">Delete Household</button>
@@ -2130,15 +2310,29 @@ function bindTreeViewport() {
 }
 
 /* ==================== LIGHTBOX, JSON SHARE/MERGE & PRINT PDF ==================== */
-function openLightbox(idx) {
-  if (!state.data.photos[idx]) return;
+function getActiveLightboxList() {
+  if (state.lightboxScope?.type === 'household' && state.lightboxScope.hhId) {
+    const hh = getHousehold(state.lightboxScope.hhId);
+    if (!hh) return [];
+    hh.gallery = hh.gallery || [];
+    return hh.gallery;
+  }
+  state.data.photos = state.data.photos || [];
+  return state.data.photos;
+}
+
+function openLightbox(idx, scope = { type: 'general', hhId: '' }) {
+  state.lightboxScope = scope;
+  const list = getActiveLightboxList();
+  if (!list[idx]) return;
   state.lightboxIndex = idx;
   showLightboxSlide();
   document.getElementById('lightboxBackdrop').classList.remove('hidden');
 }
 
 function showLightboxSlide() {
-  const ph = state.data.photos[state.lightboxIndex];
+  const list = getActiveLightboxList();
+  const ph = list[state.lightboxIndex];
   if (!ph) return;
   document.getElementById('lightboxImg').src = ph.src;
   document.getElementById('lightboxCaption').textContent = ph.caption || 'Cherished Memory';
@@ -2152,19 +2346,19 @@ function bindModals() {
   document.getElementById('closeDrawerBtn').onclick = closeDrawer;
   document.getElementById('hhDrawerBackdrop').onclick = (e) => { if (e.target.id === 'hhDrawerBackdrop') closeDrawer(); };
 
-  // Lightbox (with inline Edit Caption & Year)
+  // Lightbox (supports both General Gallery & Household Personal Gallery)
   document.getElementById('closeLightboxBtn').onclick = () => document.getElementById('lightboxBackdrop').classList.add('hidden');
   document.getElementById('lightboxBackdrop').addEventListener('click', (e) => {
     if (e.target.id === 'lightboxBackdrop') document.getElementById('lightboxBackdrop').classList.add('hidden');
   });
   document.getElementById('lightboxPrevBtn').onclick = () => {
-    const len = state.data.photos.length;
+    const len = getActiveLightboxList().length;
     if (!len) return;
     state.lightboxIndex = (state.lightboxIndex - 1 + len) % len;
     showLightboxSlide();
   };
   document.getElementById('lightboxNextBtn').onclick = () => {
-    const len = state.data.photos.length;
+    const len = getActiveLightboxList().length;
     if (!len) return;
     state.lightboxIndex = (state.lightboxIndex + 1) % len;
     showLightboxSlide();
@@ -2172,7 +2366,7 @@ function bindModals() {
 
   document.getElementById('toggleLightboxEditBtn').onclick = () => {
     const form = document.getElementById('lightboxEditForm');
-    const ph = state.data.photos[state.lightboxIndex];
+    const ph = getActiveLightboxList()[state.lightboxIndex];
     if (!ph) return;
     const willOpen = form.classList.contains('hidden');
     if (willOpen) {
@@ -2191,7 +2385,8 @@ function bindModals() {
 
   document.getElementById('lightboxEditForm').addEventListener('submit', (e) => {
     e.preventDefault();
-    const ph = state.data.photos[state.lightboxIndex];
+    const list = getActiveLightboxList();
+    const ph = list[state.lightboxIndex];
     if (!ph) return;
     const newCap = document.getElementById('lightboxCaptionInput').value.trim();
     const newYear = document.getElementById('lightboxYearInput').value.trim();
@@ -2201,6 +2396,13 @@ function bindModals() {
     ph.caption = newCap;
     ph.year = newYear;
     ph.updatedAt = new Date().toISOString();
+    if (state.lightboxScope?.type === 'household' && state.lightboxScope.hhId) {
+      const hh = getHousehold(state.lightboxScope.hhId);
+      if (hh) hh.updatedAt = new Date().toISOString();
+      if (!document.getElementById('hhDrawerBackdrop').classList.contains('hidden')) {
+        openHouseholdDrawer(state.lightboxScope.hhId);
+      }
+    }
     saveLocal();
     renderAll();
     showLightboxSlide();
@@ -2209,8 +2411,17 @@ function bindModals() {
   document.getElementById('deletePhotoFromLightboxBtn').onclick = () => {
     if (!confirm('Remove this photo from the gallery?')) return;
     pushUndo();
-    const removed = state.data.photos.splice(state.lightboxIndex, 1)[0];
-    if (removed?.id) markDeleted(removed.id);
+    const list = getActiveLightboxList();
+    const removed = list.splice(state.lightboxIndex, 1)[0];
+    if (state.lightboxScope?.type === 'household' && state.lightboxScope.hhId) {
+      const hh = getHousehold(state.lightboxScope.hhId);
+      if (hh) hh.updatedAt = new Date().toISOString();
+      if (!document.getElementById('hhDrawerBackdrop').classList.contains('hidden')) {
+        openHouseholdDrawer(state.lightboxScope.hhId);
+      }
+    } else if (removed?.id) {
+      markDeleted(removed.id);
+    }
     document.getElementById('lightboxBackdrop').classList.add('hidden');
     saveLocal();
     renderAll();
@@ -2406,8 +2617,9 @@ function buildKeepsakeAlbumHtml() {
     );
   }
 
-  // 2. WHOLE-PAGE HOUSEHOLD EDITORIAL PROFILE PAGES (1 Household = 1 Full Page)
-  if (checked.has('households') && sortedHouseholds.length) {
+  // 2. WHOLE-PAGE HOUSEHOLD EDITORIAL PROFILE PAGES (+ OPTIONAL PERSONAL HOUSEHOLD GALLERY RIGHT AFTER!)
+  if ((checked.has('households') || checked.has('hh-galleries')) && sortedHouseholds.length) {
+    const hhTapes = ['tape-gold', 'tape-sage', 'tape-rose', 'tape-kraft'];
     sortedHouseholds.forEach((hh) => {
       const parentHh = hh.parentHouseholdId ? getHousehold(hh.parentHouseholdId) : null;
       const spouses = getSpouses(hh);
@@ -2472,48 +2684,84 @@ function buildKeepsakeAlbumHtml() {
           </div>`
         : `<div class="ks-profile-note">No children recorded in this household yet.</div>`;
 
-      sheets.push(
-        wrapSheet(
-          `<div class="ks-fullpage-profile">
-            <div class="ks-profile-masthead">
-              ${ornamentSvg}
-              <div><span class="ks-gen-pill">${ordinalGen(Number(hh.generation) || 1)} &middot; Household Profile</span></div>
-              <h2 class="ks-profile-title">${escapeHtml(hh.householdName)}</h2>
-              <div class="ks-hh-origin-branch">${
-                parentHh ? `Descended from ${escapeHtml(parentHh.householdName)}` : 'Founding Ancestral Household'
-              }</div>
-            </div>
+      if (checked.has('households')) {
+        sheets.push(
+          wrapSheet(
+            `<div class="ks-fullpage-profile">
+              <div class="ks-profile-masthead">
+                ${ornamentSvg}
+                <div><span class="ks-gen-pill">${ordinalGen(Number(hh.generation) || 1)} &middot; Household Profile</span></div>
+                <h2 class="ks-profile-title">${escapeHtml(hh.householdName)}</h2>
+                <div class="ks-hh-origin-branch">${
+                  parentHh ? `Descended from ${escapeHtml(parentHh.householdName)}` : 'Founding Ancestral Household'
+                }</div>
+              </div>
 
-            ${portraitMarkup}
+              ${portraitMarkup}
 
-            <div class="ks-info-ledger">
-              <div class="ks-ledger-item">
-                <span class="ks-ledger-label">Head of Household</span>
-                <span class="ks-ledger-value">${headInfoText}</span>
+              <div class="ks-info-ledger">
+                <div class="ks-ledger-item">
+                  <span class="ks-ledger-label">Head of Household</span>
+                  <span class="ks-ledger-value">${headInfoText}</span>
+                </div>
+                <div class="ks-ledger-item">
+                  <span class="ks-ledger-label">${spouses.length > 1 ? 'Spouses / Unions' : 'Spouse / Partner'}</span>
+                  <span class="ks-ledger-value">${spousesInfoText}</span>
+                </div>
+                <div class="ks-ledger-item">
+                  <span class="ks-ledger-label">Home Address</span>
+                  <span class="ks-ledger-value">${hh.address ? escapeHtml(hh.address) : '—'}</span>
+                </div>
+                <div class="ks-ledger-item">
+                  <span class="ks-ledger-label">Telephone / Contact</span>
+                  <span class="ks-ledger-value">${hh.phone ? escapeHtml(hh.phone) : '—'}</span>
+                </div>
+                <div class="ks-ledger-item span-full">
+                  <span class="ks-ledger-label">Household Summary</span>
+                  <span class="ks-ledger-value">${ordinalGen(Number(hh.generation) || 1)} &bull; ${kids.length} ${kids.length === 1 ? 'Child' : 'Children'}${newbornCount ? ` &bull; ${newbornCount} Newborn${newbornCount > 1 ? 's' : ''}` : ''}${hh.note ? ` &bull; ${escapeHtml(hh.note)}` : ''}</span>
+                </div>
               </div>
-              <div class="ks-ledger-item">
-                <span class="ks-ledger-label">${spouses.length > 1 ? 'Spouses / Unions' : 'Spouse / Partner'}</span>
-                <span class="ks-ledger-value">${spousesInfoText}</span>
-              </div>
-              <div class="ks-ledger-item">
-                <span class="ks-ledger-label">Home Address</span>
-                <span class="ks-ledger-value">${hh.address ? escapeHtml(hh.address) : '—'}</span>
-              </div>
-              <div class="ks-ledger-item">
-                <span class="ks-ledger-label">Telephone / Contact</span>
-                <span class="ks-ledger-value">${hh.phone ? escapeHtml(hh.phone) : '—'}</span>
-              </div>
-              <div class="ks-ledger-item span-full">
-                <span class="ks-ledger-label">Household Summary</span>
-                <span class="ks-ledger-value">${ordinalGen(Number(hh.generation) || 1)} &bull; ${kids.length} ${kids.length === 1 ? 'Child' : 'Children'}${newbornCount ? ` &bull; ${newbornCount} Newborn${newbornCount > 1 ? 's' : ''}` : ''}${hh.note ? ` &bull; ${escapeHtml(hh.note)}` : ''}</span>
-              </div>
-            </div>
 
-            ${childrenRegisterHtml}
-          </div>`,
-          `${hh.householdName} · ${ordinalGen(Number(hh.generation) || 1)}`
-        )
-      );
+              ${childrenRegisterHtml}
+            </div>`,
+            `${hh.householdName} · ${ordinalGen(Number(hh.generation) || 1)}`
+          )
+        );
+      }
+
+      // Optional Personal Household Scrapbook Gallery (1–8 photos -> 1 or 2 pages right after their household profile!)
+      const hhGallery = toArraySafe(hh.gallery).filter((p) => p && p.src).slice(0, MAX_HH_GALLERY);
+      if (checked.has('hh-galleries') && hhGallery.length) {
+        const totalHhSpreads = Math.ceil(hhGallery.length / 4);
+        for (let gi = 0; gi < hhGallery.length; gi += 4) {
+          const gSlice = hhGallery.slice(gi, gi + 4);
+          const spreadNum = Math.floor(gi / 4) + 1;
+          sheets.push(
+            wrapSheet(
+              `
+              <div class="ks-page-header">
+                <span class="ks-script-overline">${ordinalGen(Number(hh.generation) || 1)} &middot; Household Memories</span>
+                <h2>${escapeHtml(hh.householdName)}</h2>
+                <p>Personal household snapshots &amp; cherished moments${totalHhSpreads > 1 ? ` (${spreadNum} of ${totalHhSpreads})` : ''}</p>
+              </div>
+              <div class="ks-scrapbook-grid count-${gSlice.length}">
+                ${gSlice
+                  .map(
+                    (ph, idx) => `<figure class="ks-polaroid-large">
+                      <span class="sb-tape ${hhTapes[(gi + idx) % hhTapes.length]}" aria-hidden="true"></span>
+                      <img src="${ph.src}" alt="${escapeHtml(ph.caption || hh.householdName)}" />
+                      ${ph.caption ? `<figcaption class="ks-polaroid-caption">${escapeHtml(ph.caption)}</figcaption>` : ''}
+                      ${ph.year ? `<span class="ks-polaroid-year">${escapeHtml(ph.year)}</span>` : ''}
+                    </figure>`
+                  )
+                  .join('')}
+              </div>
+              `,
+              `${hh.householdName} · Household Gallery`
+            )
+          );
+        }
+      }
     });
   }
 
@@ -2536,17 +2784,20 @@ function buildKeepsakeAlbumHtml() {
     );
   }
 
-  // 4. MODERN SCRAPBOOK PHOTO GALLERY SPREADS IN EXPORTED BOOK
+  // 4. GENERAL FAMILY SCRAPBOOK GALLERY SPREADS AT THE END OF THE EXPORTED BOOK
   if (checked.has('gallery') && (photos || []).length) {
     const tapes = ['tape-gold', 'tape-sage', 'tape-rose', 'tape-kraft'];
+    const totalGenSpreads = Math.ceil(photos.length / 4);
     for (let i = 0; i < photos.length; i += 4) {
       const slice = photos.slice(i, i + 4);
+      const genSpreadNum = Math.floor(i / 4) + 1;
       sheets.push(
-        wrapSheet(`
+        wrapSheet(
+          `
           <div class="ks-page-header">
-            <span class="ks-script-overline">Captured Moments</span>
-            <h2>Family Scrapbook Gallery</h2>
-            <p>Treasured snapshots and memories together</p>
+            <span class="ks-script-overline">Shared Clan Memories</span>
+            <h2>General Family Scrapbook Gallery</h2>
+            <p>Reunions, gatherings, and treasured moments together${totalGenSpreads > 1 ? ` (${genSpreadNum} of ${totalGenSpreads})` : ''}</p>
           </div>
           <div class="ks-scrapbook-grid count-${slice.length}">
             ${slice
@@ -2560,7 +2811,9 @@ function buildKeepsakeAlbumHtml() {
               )
               .join('')}
           </div>
-        `)
+        `,
+          'General Family Scrapbook Gallery'
+        )
       );
     }
   }

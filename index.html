@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=18" />
+  <link rel="stylesheet" href="./styles.css?v=19" />
 </head>
 <body>
   <!-- Private Family Access Code Gate -->
@@ -134,9 +134,9 @@
         <article class="section-card scrapbook-section print-block" id="gallerySection" data-print-key="gallery">
           <div class="section-top">
             <div>
-              <span class="eyebrow">Captured Moments</span>
-              <h2>Family Scrapbook Gallery</h2>
-              <p class="muted no-print">Flip through interactive scrapbook spreads or view the full collage wall. Click any photo to enlarge.</p>
+              <span class="eyebrow">Shared Clan Memories</span>
+              <h2>General Family Scrapbook Gallery</h2>
+              <p class="muted no-print">Shared family reunions and general clan snapshots (printed at the end of your exported album). Each household can also add 4&ndash;8 personal photos on their own card!</p>
             </div>
             <div class="scrapbook-controls no-print">
               <div class="scrapbook-mode-switch" role="tablist" aria-label="Gallery View Mode">
@@ -205,7 +205,7 @@
             <span class="tool-emoji" aria-hidden="true">&#128106;</span>
             <div class="tool-card-copy">
               <strong>Add / Edit Household</strong>
-              <small>Family portrait, couple, children, newborns &amp; deceased</small>
+              <small>Portrait, couple, children &amp; up to 8 household photos</small>
             </div>
           </button>
 
@@ -220,8 +220,8 @@
           <button type="button" class="tool-card" data-tool="photos">
             <span class="tool-emoji" aria-hidden="true">&#128247;</span>
             <div class="tool-card-copy">
-              <strong>Manage Photo Gallery</strong>
-              <small>Upload new photos or remove old ones</small>
+              <strong>General Photo Gallery</strong>
+              <small>Shared clan reunions &amp; end-of-album gallery</small>
             </div>
           </button>
 
@@ -366,6 +366,24 @@
             <div id="childrenRowsContainer" class="children-rows"></div>
           </div>
 
+          <!-- Optional Personal Household Gallery (Up to 8 Photos) -->
+          <div class="subbuilder-box" style="margin-top:14px;">
+            <div class="children-builder-head">
+              <div>
+                <h4>Personal Household Gallery <small class="muted" style="font-weight:500;">(Optional &middot; 4&ndash;8 Photos, Max 8)</small></h4>
+                <p class="muted">Optional personal memories for this household &mdash; prints on dedicated scrapbook page(s) right after this household's profile in the exported album.</p>
+              </div>
+              <div style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="badge badge-living" id="hhGalleryCountBadge">0 / 8 photos</span>
+                <label class="btn btn-outline btn-sm file-upload-btn" id="hhGalleryUploadLabel">
+                  &#128247; + Add Household Photos
+                  <input type="file" id="hhGalleryFilesInput" accept="image/*" multiple hidden />
+                </label>
+              </div>
+            </div>
+            <div id="hhGalleryBuilderGrid" class="manage-photos-grid" style="margin-top:10px;"></div>
+          </div>
+
           <div class="field" style="margin-top:14px;">
             <label for="hhNoteInput">Short Family Note (Optional)</label>
             <input type="text" id="hhNoteInput" class="input" maxlength="160" placeholder="Optional note (e.g. Hometown or short milestone)" />
@@ -408,8 +426,8 @@
         <div class="tool-panel" id="panel-photos">
           <div class="panel-header">
             <div>
-              <h3>Manage Family Photo Gallery</h3>
-              <p class="muted">Upload new family pictures, edit captions &amp; years, reorder snapshots, or remove photos below.</p>
+              <h3>Manage General Family Gallery (End of Album)</h3>
+              <p class="muted">Upload shared clan/reunion pictures for the general gallery at the end of the album, edit captions &amp; years, reorder, or remove photos below. (To add 4&ndash;8 personal photos for a specific household, edit that household!)</p>
             </div>
           </div>
 
@@ -585,8 +603,9 @@
             <label><input type="checkbox" value="cover" checked /> Cover</label>
             <label><input type="checkbox" value="intro" checked /> Introduction</label>
             <label><input type="checkbox" value="households" checked /> Households</label>
+            <label><input type="checkbox" value="hh-galleries" checked /> Household Galleries</label>
             <label><input type="checkbox" value="tree" checked /> Lineage Chart</label>
-            <label><input type="checkbox" value="gallery" checked /> Photo Gallery</label>
+            <label><input type="checkbox" value="gallery" checked /> General Gallery</label>
           </div>
 
           <div class="studio-btns">
@@ -619,6 +638,6 @@
   <!-- Dedicated Aesthetic Print Book Target (Only visible during Export / PDF Print) -->
   <div id="keepsakePrintBook" aria-hidden="true"></div>
 
-  <script src="./app.js?v=18"></script>
+  <script src="./app.js?v=19"></script>
 </body>
 </html>
