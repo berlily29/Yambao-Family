@@ -15,6 +15,7 @@ const FIREBASE_DATABASE_URL = 'https://yambao-family-web-app-default-rtdb.asia-s
 
 const STORAGE_KEY = 'family_households_album_v6';
 const CLOUD_URL_KEY = 'family_households_firebase_url_v1';
+const PASSCODE_STORAGE_KEY = 'family_households_access_code_v1';
 
 const FALLBACK_DATA = {
   meta: { version: 6, updatedAt: '2026-12-25T14:50:00.000Z', deletedIds: {} },
@@ -34,6 +35,7 @@ const FALLBACK_DATA = {
 
 const state = {
   data: null,
+  accessCode: '',
   fileCloudUrl: '',
   cloudStatus: 'unconfigured',
   isSyncing: false,
@@ -273,7 +275,7 @@ function createsHouseholdCycle(hhId, parentHhId) {
   return false;
 }
 
-/* ==================== INITIALIZE & LIVE FIREBASE CLOUD SYNC ==================== */
+/* ==================== INITIALIZE, PRIVATE FAMILY GATE & LIVE CLOUD SYNC ==================== */
 document.addEventListener('DOMContentLoaded', async () => {
   await loadData();
   bindNavigation();
@@ -283,9 +285,116 @@ document.addEventListener('DOMContentLoaded', async () => {
   bindOriginForm();
   bindTreeViewport();
   bindModals();
-  renderAll();
-  initCloudSync();
+  bindFamilyGate();
+
+  const savedCode = normalizePasscode(localStorage.getItem(PASSCODE_STORAGE_KEY));
+  if (savedCode) {
+    state.accessCode = savedCode;
+    unlockAppShell();
+    renderAll();
+    initCloudSync();
+  } else {
+    lockAppShell();
+  }
 });
+
+function normalizePasscode(raw) {
+  const cleaned = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '-');
+  if (!cleaned || /[.#$\[\]\/]/.test(cleaned)) return '';
+  return cleaned;
+}
+
+function getCloudVaultPath() {
+  if (!state.accessCode) return '';
+  return `familyVaults/${encodeURIComponent(state.accessCode)}`;
+}
+
+function lockAppShell(errorMsg = '') {
+  document.body.classList.add('app-is-locked');
+  document.getElementById('webAppShell').classList.add('is-locked');
+  document.getElementById('familyGateOverlay').classList.remove('hidden');
+  document.getElementById('keepsakePrintBook').innerHTML = '';
+
+  const errEl = document.getElementById('familyGateError');
+  if (errorMsg) {
+    errEl.textContent = errorMsg;
+    errEl.classList.remove('hidden');
+  } else {
+    errEl.classList.add('hidden');
+  }
+  setTimeout(() => document.getElementById('familyPasscodeInput')?.focus(), 60);
+}
+
+function unlockAppShell() {
+  document.body.classList.remove('app-is-locked');
+  document.getElementById('familyGateOverlay').classList.add('hidden');
+  document.getElementById('webAppShell').classList.remove('is-locked');
+}
+
+function bindFamilyGate() {
+  const form = document.getElementById('familyGateForm');
+  const input = document.getElementById('familyPasscodeInput');
+  const visBtn = document.getElementById('togglePasscodeVisBtn');
+  const errEl = document.getElementById('familyGateError');
+  const submitBtn = document.getElementById('unlockFamilyBtn');
+
+  visBtn.onclick = () => {
+    const isPwd = input.type === 'password';
+    input.type = isPwd ? 'text' : 'password';
+    visBtn.textContent = isPwd ? 'Hide' : 'Show';
+  };
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    errEl.classList.add('hidden');
+
+    const code = normalizePasscode(input.value);
+    if (!code) {
+      errEl.textContent = 'Please enter letters, numbers, or hyphens (avoid . # $ / [ ]).';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    const dbUrl = getActiveCloudUrl();
+    if (!dbUrl) {
+      state.accessCode = code;
+      localStorage.setItem(PASSCODE_STORAGE_KEY, code);
+      unlockAppShell();
+      renderAll();
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Verifying Family Code…';
+
+    try {
+      const testRes = await fetch(`${dbUrl}/familyVaults/${encodeURIComponent(code)}.json`, { cache: 'no-store' });
+      if (testRes.status === 401 || testRes.status === 403) {
+        errEl.textContent = 'Incorrect Family Access Code. Please check our family group chat.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (!testRes.ok) throw new Error(`HTTP ${testRes.status}`);
+
+      state.accessCode = code;
+      localStorage.setItem(PASSCODE_STORAGE_KEY, code);
+      input.value = '';
+      unlockAppShell();
+      renderAll();
+      initCloudSync();
+      showToast('Welcome to the Yambao Family Album!');
+    } catch (_) {
+      errEl.textContent = 'Could not reach database right now. Please check your internet connection and try again.';
+      errEl.classList.remove('hidden');
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = '&#128274; Unlock Family Album';
+    }
+  });
+}
 
 function toArraySafe(val) {
   if (Array.isArray(val)) return val.filter(Boolean);
@@ -583,8 +692,9 @@ function writeLocalCache() {
 
 async function syncWithCloud({ forcePush = false, showToastOnSuccess = false } = {}) {
   const dbUrl = getActiveCloudUrl();
-  if (!dbUrl) {
-    updateCloudUiStatus('unconfigured');
+  const vaultPath = getCloudVaultPath();
+  if (!dbUrl || !vaultPath) {
+    updateCloudUiStatus(dbUrl ? 'live' : 'unconfigured');
     return false;
   }
 
@@ -597,7 +707,13 @@ async function syncWithCloud({ forcePush = false, showToastOnSuccess = false } =
   updateCloudUiStatus('syncing');
 
   try {
-    const getRes = await fetch(`${dbUrl}/yambaoFamilyAlbum.json`, { cache: 'no-store' });
+    const getRes = await fetch(`${dbUrl}/${vaultPath}.json`, { cache: 'no-store' });
+    if (getRes.status === 401 || getRes.status === 403) {
+      localStorage.removeItem(PASSCODE_STORAGE_KEY);
+      state.accessCode = '';
+      lockAppShell('Family Access Code is required (or was recently updated). Please enter the current code.');
+      return false;
+    }
     if (!getRes.ok) throw new Error(`HTTP ${getRes.status}`);
     const remoteRaw = await getRes.json();
 
@@ -606,7 +722,7 @@ async function syncWithCloud({ forcePush = false, showToastOnSuccess = false } =
 
     if (forcePush || remoteRaw === null || localHadNewer) {
       state.data.meta.updatedAt = new Date().toISOString();
-      const putRes = await fetch(`${dbUrl}/yambaoFamilyAlbum.json`, {
+      const putRes = await fetch(`${dbUrl}/${vaultPath}.json`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(state.data)
@@ -617,14 +733,14 @@ async function syncWithCloud({ forcePush = false, showToastOnSuccess = false } =
     writeLocalCache();
     renderAll();
     updateCloudUiStatus('live');
-    if (showToastOnSuccess) showToast('Synced live with family cloud database!');
+    if (showToastOnSuccess) showToast('Synced live with private family cloud!');
     return true;
   } catch (err) {
     updateCloudUiStatus(
       'error',
-      `Sync error (${err?.message || 'network'}). Check that your Firebase Realtime Database URL & Rules allow read/write.`
+      `Sync error (${err?.message || 'network'}). Make sure your Firebase Rules use "familyVaults" and are Published.`
     );
-    if (showToastOnSuccess) showToast('Could not connect to Firebase URL. Check the URL and Rules tab.');
+    if (showToastOnSuccess) showToast('Sync issue — verify Firebase Rules are published.');
     return false;
   } finally {
     state.isSyncing = false;
@@ -637,7 +753,7 @@ async function syncWithCloud({ forcePush = false, showToastOnSuccess = false } =
 }
 
 function scheduleCloudSync(delayMs = 250) {
-  if (!getActiveCloudUrl()) return;
+  if (!getActiveCloudUrl() || !getCloudVaultPath()) return;
   clearTimeout(state.cloudDebounceTimer);
   state.cloudDebounceTimer = setTimeout(() => {
     syncWithCloud({ forcePush: true });
@@ -646,9 +762,16 @@ function scheduleCloudSync(delayMs = 250) {
 
 async function checkRemoteUpdatesLightly() {
   const dbUrl = getActiveCloudUrl();
-  if (!dbUrl || state.isSyncing || document.visibilityState === 'hidden') return;
+  const vaultPath = getCloudVaultPath();
+  if (!dbUrl || !vaultPath || state.isSyncing || document.visibilityState === 'hidden') return;
   try {
-    const res = await fetch(`${dbUrl}/yambaoFamilyAlbum/meta/updatedAt.json`, { cache: 'no-store' });
+    const res = await fetch(`${dbUrl}/${vaultPath}/meta/updatedAt.json`, { cache: 'no-store' });
+    if (res.status === 401 || res.status === 403) {
+      localStorage.removeItem(PASSCODE_STORAGE_KEY);
+      state.accessCode = '';
+      lockAppShell('Family Access Code was updated — please enter the current code.');
+      return;
+    }
     if (!res.ok) return;
     const remoteUpdatedAt = await res.json();
     if (remoteUpdatedAt && remoteUpdatedAt !== state.data.meta?.updatedAt) {
@@ -2121,6 +2244,14 @@ function bindModals() {
 
   document.getElementById('syncNowBtn').onclick = () => {
     syncWithCloud({ forcePush: true, showToastOnSuccess: true });
+  };
+
+  document.getElementById('lockAlbumBtn').onclick = () => {
+    localStorage.removeItem(PASSCODE_STORAGE_KEY);
+    state.accessCode = '';
+    jsonModal.classList.add('hidden');
+    lockAppShell();
+    showToast('Album locked on this browser.');
   };
 
   document.getElementById('saveFirebaseUrlBtn').onclick = async () => {

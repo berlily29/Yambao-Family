@@ -4,14 +4,42 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Consolacion Jurado &amp; Florencio Yambao Sr. Family Album</title>
-  <meta name="description" content="Family-friendly Household Album, Family Portraits, Photo Gallery, and Lineage Tree." />
+  <meta name="description" content="Private Family Album, Portraits, Photo Gallery, and Lineage Tree." />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=15" />
+  <link rel="stylesheet" href="./styles.css?v=16" />
 </head>
 <body>
-  <div id="webAppShell">
+  <!-- Private Family Access Code Gate -->
+  <div class="family-gate-overlay no-print" id="familyGateOverlay">
+    <div class="family-gate-card">
+      <div class="gate-crest" aria-hidden="true">
+        <svg viewBox="0 0 64 64" fill="none">
+          <circle cx="32" cy="32" r="29" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3 3"/>
+          <circle cx="32" cy="32" r="23" stroke="currentColor" stroke-width="1.2"/>
+          <path d="M20 34L32 23L44 34V43H20V34Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M29 43V36H35V43" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <span class="eyebrow">Private Family Archive</span>
+      <h2 class="gate-title">Consolacion Jurado &amp; Florencio Yambao Sr.<br/>Family Album</h2>
+      <p class="gate-sub">Enter our <strong>Family Access Code</strong> shared in our family chat to view and update households. Your device will remember it automatically.</p>
+
+      <form id="familyGateForm" class="gate-form">
+        <div class="gate-input-wrap">
+          <input type="password" id="familyPasscodeInput" class="input" placeholder="Enter Family Access Code" autocomplete="off" required />
+          <button type="button" class="btn btn-ghost btn-sm gate-toggle-vis" id="togglePasscodeVisBtn">Show</button>
+        </div>
+        <p class="gate-error hidden" id="familyGateError"></p>
+        <button type="submit" class="btn btn-primary gate-submit-btn" id="unlockFamilyBtn">&#128274; Unlock Family Album</button>
+      </form>
+      <small class="gate-footnote">Prepared by Luise Yambao (2026) &bull; Protected for Family Only</small>
+    </div>
+  </div>
+
+  <div id="webAppShell" class="is-locked">
   <!-- Top Header: Row 1 = Family Title + Actions -->
   <header class="site-header no-print">
     <div class="header-inner">
@@ -516,9 +544,12 @@
       <div class="cloud-banner" id="cloudStatusBanner">
         <div class="cloud-banner-info">
           <strong id="cloudBannerTitle">Live Cloud Sync Not Connected Yet</strong>
-          <small id="cloudBannerSub">Connect your free Firebase Realtime Database URL once so all relatives share updates automatically.</small>
+          <small id="cloudBannerSub">Protected with your private Family Access Code.</small>
         </div>
-        <button type="button" class="btn btn-outline btn-sm hidden" id="syncNowBtn">&#8635; Sync Now</button>
+        <div style="display:inline-flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline btn-sm hidden" id="syncNowBtn">&#8635; Sync Now</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="lockAlbumBtn" title="Require passcode again on this browser">&#128274; Lock</button>
+        </div>
       </div>
 
       <div class="action-box cloud-setup-box" id="cloudSetupBox" style="margin-bottom:12px;">
@@ -529,12 +560,14 @@
           <button type="button" class="btn btn-primary btn-sm" id="saveFirebaseUrlBtn">Connect &amp; Sync</button>
         </div>
         <details class="rules-details">
-          <summary>Recommended Firebase Rules (No 30-Day Expiry &amp; Anti-Wipe)</summary>
+          <summary>Recommended Private Family Rules (Passcode-Protected)</summary>
           <pre class="rules-code-box" id="firebaseRulesPre">{
   "rules": {
-    "yambaoFamilyAlbum": {
-      ".read": true,
-      ".write": "newData.exists() && newData.hasChild('origin')"
+    "familyVaults": {
+      "$passcode": {
+        ".read": "$passcode === 'your-lowercase-secret-code'",
+        ".write": "$passcode === 'your-lowercase-secret-code' && newData.exists() && newData.hasChild('origin')"
+      }
     }
   }
 }</pre>
@@ -618,6 +651,6 @@
   <!-- Dedicated Aesthetic Print Book Target (Only visible during Export / PDF Print) -->
   <div id="keepsakePrintBook" aria-hidden="true"></div>
 
-  <script src="./app.js?v=15"></script>
+  <script src="./app.js?v=16"></script>
 </body>
 </html>
