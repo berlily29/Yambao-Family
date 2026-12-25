@@ -1,7 +1,8 @@
 {
   "meta": {
     "version": 6,
-    "updatedAt": "2026-12-25T14:50:00.000Z"
+    "updatedAt": "2026-12-25T14:50:00.000Z",
+    "cloudUrl": "https://yambao-family-web-app-default-rtdb.asia-southeast1.firebasedatabase.app"
   },
   "origin": {
     "familyName": "Consolacion Jurado & Florencio Yambao Sr. Family Album",

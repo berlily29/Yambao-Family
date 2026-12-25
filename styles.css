@@ -875,15 +875,24 @@ input[type="file"].input {
 /* Manage Photos Grid inside Fill Out */
 .manage-photos-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 145px), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 235px), 1fr));
+  gap: 14px;
 }
 
 .manage-photo-card {
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   overflow: hidden;
   background: #fff;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
+}
+
+.manage-photo-thumb-wrap {
+  position: relative;
+  background: #f5f1e9;
+  cursor: pointer;
 }
 
 .manage-photo-card img {
@@ -893,19 +902,44 @@ input[type="file"].input {
   display: block;
 }
 
+.manage-photo-num {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  background: rgba(20, 24, 22, 0.72);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.manage-photo-fields {
+  padding: 10px;
+  display: grid;
+  gap: 7px;
+  flex: 1;
+}
+
 .manage-photo-bar {
-  padding: 7px 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-soft);
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 6px;
-  font-size: 0.76rem;
+  flex-wrap: wrap;
 }
 
-.manage-photo-bar span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.manage-order-btns {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.manage-order-btns .btn {
+  padding: 4px 8px;
+  font-size: 0.76rem;
 }
 
 /* ==================== HOUSEHOLD FAMILY TREE ==================== */
@@ -1628,11 +1662,115 @@ input[type="file"].input {
 }
 
 .modal-card {
-  width: min(480px, 100%);
+  width: min(520px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
   background: var(--surface);
   border-radius: var(--radius-lg);
   padding: 22px;
   box-shadow: var(--shadow-lg);
+}
+
+.sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+  background: #d97706;
+}
+
+.sync-dot.is-live {
+  background: #16a34a;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18);
+}
+
+.sync-dot.is-syncing {
+  background: #2563eb;
+  animation: syncPulse 1s infinite ease-in-out;
+}
+
+.sync-dot.is-offline {
+  background: #dc2626;
+}
+
+@keyframes syncPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+
+.cloud-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: #fefce8;
+  border: 1px solid #fde047;
+  margin-bottom: 12px;
+}
+
+.cloud-banner.is-connected {
+  background: #ecfdf5;
+  border-color: #86efac;
+}
+
+.cloud-banner.is-error {
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
+
+.cloud-banner-info {
+  flex: 1;
+  min-width: 180px;
+}
+
+.cloud-banner-info strong {
+  display: block;
+  font-size: 0.86rem;
+}
+
+.cloud-banner-info small {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.cloud-input-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.cloud-input-row .input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.rules-details {
+  width: 100%;
+  font-size: 0.78rem;
+  margin-top: 4px;
+}
+
+.rules-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.rules-code-box {
+  background: #1f2421;
+  color: #e7f3ec;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 0.74rem;
+  overflow-x: auto;
+  margin: 8px 0;
 }
 
 .modal-top {
@@ -1770,12 +1908,59 @@ input[type="file"].input {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
+}
+
+.lightbox-meta-text {
+  min-width: 160px;
+  flex: 1;
 }
 
 .lightbox-footer small {
   display: block;
   color: #9ca3af;
+}
+
+.lightbox-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lightbox-edit-btn {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+.lightbox-edit-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.lightbox-edit-panel {
+  padding: 12px 16px 14px;
+  background: #1e2421;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lightbox-edit-panel .input {
+  flex: 2 1 200px;
+  background: #ffffff;
+  color: var(--ink);
+}
+
+.lightbox-edit-panel .lightbox-year-field {
+  flex: 1 1 130px;
+}
+
+.lightbox-edit-panel #cancelLightboxEditBtn {
+  color: #d1d5db;
 }
 
 .empty-state {

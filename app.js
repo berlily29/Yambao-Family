@@ -2,13 +2,22 @@
    Family-Friendly Household Album, Portraits, Lineage Tree & Photo Gallery
    - Managed per Household (Portrait + Couple + Children + Generation)
    - Easy Newborn & Deceased tracking
-   - JSON Share & Duplicate-Safe Merge ONLY (no database, no accidental reset)
+   - Automatic Live Cloud Sync (Firebase Realtime Database) + JSON Backup
    ========================================================================== */
 
+/* ==========================================================================
+   LIVE FAMILY SYNC CONFIG (Paste your free Firebase Realtime Database URL below)
+   Example: 'https://yambao-family-default-rtdb.asia-southeast1.firebasedatabase.app'
+   Once pasted here and pushed to GitHub, EVERY relative opening your GitHub Pages
+   link (including Incognito & phones) will automatically see & share live updates!
+   ========================================================================== */
+const FIREBASE_DATABASE_URL = 'https://yambao-family-web-app-default-rtdb.asia-southeast1.firebasedatabase.app';
+
 const STORAGE_KEY = 'family_households_album_v6';
+const CLOUD_URL_KEY = 'family_households_firebase_url_v1';
 
 const FALLBACK_DATA = {
-  meta: { version: 6, updatedAt: '2026-12-25T14:50:00.000Z' },
+  meta: { version: 6, updatedAt: '2026-12-25T14:50:00.000Z', deletedIds: {} },
   origin: {
     familyName: 'Consolacion Jurado & Florencio Yambao Sr. Family Album',
     homeland: 'Prepared by Luise Yambao (2026)',
@@ -16,7 +25,8 @@ const FALLBACK_DATA = {
     introHeading: 'Introduction & Family Dedication',
     introBody:
       'This family album is lovingly dedicated to the memory and legacy of Consolacion Jurado and Florencio Yambao Sr. Through these pages, we gather our households, generations, portraits, newborn blessings, and cherished memories so that every branch of our family remains connected across time and distance.\n\nMay future generations look back at these pages and always know where they came from, who walked before them, and the family love that binds us all together.',
-    introSignoff: 'Prepared by Luise Yambao (2026)'
+    introSignoff: 'Prepared by Luise Yambao (2026)',
+    updatedAt: ''
   },
   households: [],
   photos: []
@@ -24,6 +34,12 @@ const FALLBACK_DATA = {
 
 const state = {
   data: null,
+  fileCloudUrl: '',
+  cloudStatus: 'unconfigured',
+  isSyncing: false,
+  queuedSync: false,
+  cloudDebounceTimer: null,
+  pollTimer: null,
   activeView: 'album',
   scrapbookMode: 'spread',
   scrapbookSpreadIndex: 0,
@@ -94,11 +110,29 @@ function pushUndo() {
 
 function undoLast() {
   if (!state.undoStack.length) return;
-  state.data = JSON.parse(state.undoStack.pop());
+  const restored = sanitizeAlbumDataset(JSON.parse(state.undoStack.pop()));
+  const nowIso = new Date().toISOString();
+  restored.origin.updatedAt = nowIso;
+  restored.meta.deletedIds = { ...(state.data.meta?.deletedIds || {}), ...(restored.meta?.deletedIds || {}) };
+  restored.households.forEach((h) => {
+    h.updatedAt = nowIso;
+    if (h.id) delete restored.meta.deletedIds[h.id];
+  });
+  restored.photos.forEach((p) => {
+    if (p.id) delete restored.meta.deletedIds[p.id];
+  });
+  state.data = restored;
   saveLocal();
   renderAll();
   document.getElementById('undoBtn').classList.toggle('hidden', state.undoStack.length === 0);
   showToast('Undid last change.');
+}
+
+function markDeleted(id) {
+  if (!id) return;
+  state.data.meta = state.data.meta || {};
+  state.data.meta.deletedIds = state.data.meta.deletedIds || {};
+  state.data.meta.deletedIds[id] = Date.now();
 }
 
 function ordinalGen(n) {
@@ -239,7 +273,7 @@ function createsHouseholdCycle(hhId, parentHhId) {
   return false;
 }
 
-/* ==================== INITIALIZE ==================== */
+/* ==================== INITIALIZE & LIVE FIREBASE CLOUD SYNC ==================== */
 document.addEventListener('DOMContentLoaded', async () => {
   await loadData();
   bindNavigation();
@@ -250,7 +284,396 @@ document.addEventListener('DOMContentLoaded', async () => {
   bindTreeViewport();
   bindModals();
   renderAll();
+  initCloudSync();
 });
+
+function toArraySafe(val) {
+  if (Array.isArray(val)) return val.filter(Boolean);
+  if (val && typeof val === 'object') return Object.values(val).filter(Boolean);
+  return [];
+}
+
+function sanitizeAlbumDataset(raw) {
+  const base = structuredClone(FALLBACK_DATA);
+  if (!raw || typeof raw !== 'object') return base;
+
+  const deletedIds =
+    raw.meta?.deletedIds && typeof raw.meta.deletedIds === 'object' ? { ...raw.meta.deletedIds } : {};
+
+  const households = toArraySafe(raw.households)
+    .filter((h) => h && h.householdName && !deletedIds[h.id])
+    .map((h) => ({
+      ...h,
+      id: h.id || 'hh-' + Math.random().toString(36).slice(2, 9),
+      head: { name: '', status: 'living', photo: '', ...(h.head || {}) },
+      spouses: toArraySafe(h.spouses).length ? toArraySafe(h.spouses) : getSpouses(h),
+      children: toArraySafe(h.children),
+      updatedAt: h.updatedAt || ''
+    }));
+
+  const photos = toArraySafe(raw.photos)
+    .filter((p) => p && p.src && !deletedIds[p.id])
+    .map((p) => ({
+      ...p,
+      id: p.id || 'ph-' + Math.random().toString(36).slice(2, 9),
+      updatedAt: p.updatedAt || ''
+    }));
+
+  return {
+    meta: {
+      version: 6,
+      updatedAt: raw.meta?.updatedAt || base.meta.updatedAt,
+      cloudUrl: raw.meta?.cloudUrl || '',
+      photosOrderUpdatedAt: raw.meta?.photosOrderUpdatedAt || '',
+      deletedIds
+    },
+    origin: {
+      ...base.origin,
+      ...(raw.origin || {}),
+      updatedAt: raw.origin?.updatedAt || ''
+    },
+    households,
+    photos
+  };
+}
+
+function normalizeFirebaseUrl(rawInput) {
+  let str = String(rawInput || '').trim();
+  if (!str) return '';
+
+  // Support pasting full firebaseConfig snippet if user copied the whole block
+  const configMatch = str.match(/databaseURL\s*:\s*['"]([^'"]+)['"]/i);
+  if (configMatch) str = configMatch[1].trim();
+
+  str = str.replace(/^['"]+|['"]+$/g, '').trim();
+  try {
+    const u = new URL(str);
+    if (u.protocol !== 'https:') return '';
+    const host = u.hostname.toLowerCase();
+    if (!host.endsWith('.firebaseio.com') && !host.endsWith('.firebasedatabase.app')) return '';
+    return `https://${host}`;
+  } catch (_) {
+    return '';
+  }
+}
+
+function getRepoCloudUrl() {
+  return normalizeFirebaseUrl(FIREBASE_DATABASE_URL) || normalizeFirebaseUrl(state.fileCloudUrl);
+}
+
+function getActiveCloudUrl() {
+  return getRepoCloudUrl() || normalizeFirebaseUrl(localStorage.getItem(CLOUD_URL_KEY));
+}
+
+function updateCloudUiStatus(status, detailMsg = '') {
+  state.cloudStatus = status;
+  const dot = document.getElementById('syncStatusDot');
+  const fullLbl = document.getElementById('syncStatusLabelFull');
+  const compactLbl = document.getElementById('syncStatusLabelCompact');
+  const banner = document.getElementById('cloudStatusBanner');
+  const bannerTitle = document.getElementById('cloudBannerTitle');
+  const bannerSub = document.getElementById('cloudBannerSub');
+  const syncNowBtn = document.getElementById('syncNowBtn');
+  const setupBox = document.getElementById('cloudSetupBox');
+  const urlInput = document.getElementById('firebaseUrlInput');
+
+  if (!dot) return;
+
+  const repoLockedUrl = getRepoCloudUrl();
+  const activeUrl = getActiveCloudUrl();
+
+  if (setupBox) {
+    // Once FIREBASE_DATABASE_URL is saved in the repo, hide setup box for relatives!
+    setupBox.classList.toggle('hidden', Boolean(repoLockedUrl));
+  }
+  if (urlInput && activeUrl && document.activeElement !== urlInput) {
+    urlInput.value = activeUrl;
+  }
+
+  dot.className = 'sync-dot';
+  banner?.classList.remove('is-connected', 'is-error');
+
+  if (status === 'live') {
+    dot.classList.add('is-live');
+    fullLbl.textContent = 'Live Shared';
+    compactLbl.textContent = 'Live';
+    banner?.classList.add('is-connected');
+    if (bannerTitle) {
+      bannerTitle.textContent = repoLockedUrl
+        ? 'Live Family Sync Active (Shared Across Everyone)'
+        : 'Connected in This Browser — Add URL to app.js to Share With Relatives';
+    }
+    if (bannerSub) {
+      bannerSub.textContent =
+        detailMsg ||
+        (repoLockedUrl
+          ? 'Any household, newborn, deceased update, or photo added here automatically updates for all relatives.'
+          : `Connected to ${activeUrl}. Put this URL in FIREBASE_DATABASE_URL inside app.js and git push so relatives connect automatically!`);
+    }
+    syncNowBtn?.classList.remove('hidden');
+  } else if (status === 'syncing') {
+    dot.classList.add('is-syncing');
+    fullLbl.textContent = 'Syncing…';
+    compactLbl.textContent = 'Syncing…';
+    syncNowBtn?.classList.remove('hidden');
+  } else if (status === 'error') {
+    dot.classList.add('is-offline');
+    fullLbl.textContent = 'Sync Issue';
+    compactLbl.textContent = 'Offline';
+    banner?.classList.add('is-error');
+    if (bannerTitle) bannerTitle.textContent = 'Could Not Reach Firebase Database';
+    if (bannerSub) {
+      bannerSub.textContent =
+        detailMsg || 'Check your internet connection or verify that Firebase Realtime Database Rules allow read/write.';
+    }
+    syncNowBtn?.classList.remove('hidden');
+  } else {
+    dot.classList.add('is-unconfigured');
+    fullLbl.textContent = 'Setup Live Sync';
+    compactLbl.textContent = 'Live Sync';
+    if (bannerTitle) bannerTitle.textContent = 'Live Cloud Sync Not Connected Yet';
+    if (bannerSub) {
+      bannerSub.textContent =
+        'Paste your free Firebase Realtime Database URL below so everyone opening your GitHub link sees updates automatically.';
+    }
+    syncNowBtn?.classList.add('hidden');
+  }
+}
+
+/* Conflict-free merge between Firebase Cloud and Browser LocalStorage */
+function reconcileCloudAndLocal(remoteRaw, localRaw) {
+  const hasRemote = Boolean(remoteRaw && typeof remoteRaw === 'object');
+  const remote = sanitizeAlbumDataset(remoteRaw);
+  const local = sanitizeAlbumDataset(localRaw);
+
+  const deletedIds = { ...(remote.meta.deletedIds || {}), ...(local.meta.deletedIds || {}) };
+  let localHadNewer = false;
+
+  Object.keys(local.meta.deletedIds || {}).forEach((k) => {
+    if (!remote.meta.deletedIds?.[k]) localHadNewer = true;
+  });
+
+  // Origin: newer updatedAt wins
+  let origin = hasRemote ? { ...remote.origin } : { ...local.origin };
+  if (hasRemote && (local.origin.updatedAt || '') > (remote.origin.updatedAt || '')) {
+    origin = { ...local.origin };
+    localHadNewer = true;
+  } else if (!hasRemote) {
+    localHadNewer = local.households.length > 0 || local.photos.length > 0 || Boolean(local.origin.updatedAt);
+  }
+
+  // Households
+  const byId = new Map();
+  const idRemap = new Map();
+
+  remote.households.forEach((rh) => {
+    if (!deletedIds[rh.id]) byId.set(rh.id, structuredClone(rh));
+  });
+
+  local.households.forEach((lh) => {
+    if (!lh?.householdName || deletedIds[lh.id]) return;
+    if (hasSpam(lh.householdName, lh.head?.name, lh.note)) return;
+
+    if (byId.has(lh.id)) {
+      const rh = byId.get(lh.id);
+      if ((lh.updatedAt || '') > (rh.updatedAt || '')) {
+        byId.set(lh.id, structuredClone(lh));
+        localHadNewer = true;
+      }
+      return;
+    }
+
+    // Check semantic duplicate against current cloud set
+    const lhSpouses = getSpouses(lh);
+    const nTitle = normKey(lh.householdName);
+    const nHead = normKey(lh.head?.name);
+    const lhSpKey = lhSpouses.map((s) => normKey(s.name)).filter(Boolean).sort().join('|');
+
+    const dup = Array.from(byId.values()).find((cand) => {
+      if (nTitle && normKey(cand.householdName) === nTitle) return true;
+      const cSpKey = getSpouses(cand).map((s) => normKey(s.name)).filter(Boolean).sort().join('|');
+      return Boolean(nHead && normKey(cand.head?.name) === nHead && lhSpKey === cSpKey);
+    });
+
+    if (dup) {
+      idRemap.set(lh.id, dup.id);
+      if ((lh.updatedAt || '') > (dup.updatedAt || '')) {
+        const mergedDup = { ...dup, ...structuredClone(lh), id: dup.id };
+        byId.set(dup.id, mergedDup);
+        localHadNewer = true;
+      }
+    } else {
+      byId.set(lh.id, structuredClone(lh));
+      localHadNewer = true;
+    }
+  });
+
+  const households = Array.from(byId.values());
+  if (idRemap.size) {
+    households.forEach((h) => {
+      if (h.parentHouseholdId && idRemap.has(h.parentHouseholdId)) {
+        h.parentHouseholdId = idRemap.get(h.parentHouseholdId);
+      }
+    });
+  }
+
+  // Photos (supports editing caption/year & reordering across cloud sync)
+  const localOrderNewer =
+    (local.meta.photosOrderUpdatedAt || '') > (remote.meta.photosOrderUpdatedAt || '');
+  if (localOrderNewer) localHadNewer = true;
+
+  const primaryPhotos = localOrderNewer ? local.photos : remote.photos;
+  const secondaryPhotos = localOrderNewer ? remote.photos : local.photos;
+
+  const photoMapById = new Map();
+  const photoIdByFp = new Map();
+  const orderedIds = [];
+
+  const upsertPhoto = (p, isFromLocal) => {
+    if (!p?.src || deletedIds[p.id]) return;
+    const fp = photoFingerprint(p.src);
+    const existingId = photoMapById.has(p.id) ? p.id : photoIdByFp.get(fp);
+
+    if (existingId) {
+      const cur = photoMapById.get(existingId);
+      if ((p.updatedAt || '') > (cur.updatedAt || '')) {
+        photoMapById.set(existingId, { ...cur, ...p, id: existingId });
+        if (isFromLocal) localHadNewer = true;
+      }
+      return;
+    }
+
+    photoMapById.set(p.id, { ...p });
+    photoIdByFp.set(fp, p.id);
+    orderedIds.push(p.id);
+    if (isFromLocal) localHadNewer = true;
+  };
+
+  primaryPhotos.forEach((p) => upsertPhoto(p, localOrderNewer));
+  secondaryPhotos.forEach((p) => upsertPhoto(p, !localOrderNewer));
+
+  const photos = orderedIds.map((id) => photoMapById.get(id)).filter(Boolean);
+
+  return {
+    merged: {
+      meta: {
+        version: 6,
+        updatedAt: hasRemote ? remote.meta.updatedAt : local.meta.updatedAt,
+        cloudUrl: getRepoCloudUrl() || '',
+        photosOrderUpdatedAt: localOrderNewer
+          ? local.meta.photosOrderUpdatedAt
+          : remote.meta.photosOrderUpdatedAt || '',
+        deletedIds
+      },
+      origin,
+      households,
+      photos
+    },
+    localHadNewer
+  };
+}
+
+function writeLocalCache() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data));
+  } catch (_) {
+    showToast('Browser storage is full — live cloud sync is still active, or download family-data.json backup.');
+  }
+}
+
+async function syncWithCloud({ forcePush = false, showToastOnSuccess = false } = {}) {
+  const dbUrl = getActiveCloudUrl();
+  if (!dbUrl) {
+    updateCloudUiStatus('unconfigured');
+    return false;
+  }
+
+  if (state.isSyncing) {
+    state.queuedSync = state.queuedSync || forcePush;
+    return false;
+  }
+
+  state.isSyncing = true;
+  updateCloudUiStatus('syncing');
+
+  try {
+    const getRes = await fetch(`${dbUrl}/yambaoFamilyAlbum.json`, { cache: 'no-store' });
+    if (!getRes.ok) throw new Error(`HTTP ${getRes.status}`);
+    const remoteRaw = await getRes.json();
+
+    const { merged, localHadNewer } = reconcileCloudAndLocal(remoteRaw, state.data);
+    state.data = merged;
+
+    if (forcePush || remoteRaw === null || localHadNewer) {
+      state.data.meta.updatedAt = new Date().toISOString();
+      const putRes = await fetch(`${dbUrl}/yambaoFamilyAlbum.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state.data)
+      });
+      if (!putRes.ok) throw new Error(`Write HTTP ${putRes.status}`);
+    }
+
+    writeLocalCache();
+    renderAll();
+    updateCloudUiStatus('live');
+    if (showToastOnSuccess) showToast('Synced live with family cloud database!');
+    return true;
+  } catch (err) {
+    updateCloudUiStatus(
+      'error',
+      `Sync error (${err?.message || 'network'}). Check that your Firebase Realtime Database URL & Rules allow read/write.`
+    );
+    if (showToastOnSuccess) showToast('Could not connect to Firebase URL. Check the URL and Rules tab.');
+    return false;
+  } finally {
+    state.isSyncing = false;
+    if (state.queuedSync) {
+      const nextForce = state.queuedSync;
+      state.queuedSync = false;
+      syncWithCloud({ forcePush: nextForce });
+    }
+  }
+}
+
+function scheduleCloudSync(delayMs = 250) {
+  if (!getActiveCloudUrl()) return;
+  clearTimeout(state.cloudDebounceTimer);
+  state.cloudDebounceTimer = setTimeout(() => {
+    syncWithCloud({ forcePush: true });
+  }, delayMs);
+}
+
+async function checkRemoteUpdatesLightly() {
+  const dbUrl = getActiveCloudUrl();
+  if (!dbUrl || state.isSyncing || document.visibilityState === 'hidden') return;
+  try {
+    const res = await fetch(`${dbUrl}/yambaoFamilyAlbum/meta/updatedAt.json`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const remoteUpdatedAt = await res.json();
+    if (remoteUpdatedAt && remoteUpdatedAt !== state.data.meta?.updatedAt) {
+      await syncWithCloud({ forcePush: false });
+    } else if (state.cloudStatus !== 'live') {
+      updateCloudUiStatus('live');
+    }
+  } catch (_) {}
+}
+
+function initCloudSync() {
+  const dbUrl = getActiveCloudUrl();
+  if (dbUrl) {
+    syncWithCloud({ forcePush: false });
+  } else {
+    updateCloudUiStatus('unconfigured');
+  }
+
+  clearInterval(state.pollTimer);
+  state.pollTimer = setInterval(checkRemoteUpdatesLightly, 15000);
+  window.addEventListener('focus', checkRemoteUpdatesLightly);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkRemoteUpdatesLightly();
+  });
+}
 
 async function loadData() {
   let fileData = null;
@@ -259,29 +682,34 @@ async function loadData() {
     if (res.ok) fileData = await res.json();
   } catch (_) {}
 
+  if (fileData?.meta?.cloudUrl) {
+    state.fileCloudUrl = fileData.meta.cloudUrl;
+  }
+
   const saved = localStorage.getItem(STORAGE_KEY);
   if (saved) {
-    try { state.data = JSON.parse(saved); } catch (_) { state.data = null; }
+    try {
+      state.data = sanitizeAlbumDataset(JSON.parse(saved));
+    } catch (_) {
+      state.data = null;
+    }
   }
 
-  if (!state.data || !Array.isArray(state.data.households)) {
-    state.data = fileData && Array.isArray(fileData.households) ? fileData : structuredClone(FALLBACK_DATA);
-    saveLocal();
-  } else if (fileData && Array.isArray(fileData.households) && (fileData.households.length || (fileData.photos || []).length)) {
-    // Sync any newly committed households/photos from GitHub's family-data.json into local browser storage
+  if (!state.data) {
+    state.data = fileData ? sanitizeAlbumDataset(fileData) : structuredClone(FALLBACK_DATA);
+    writeLocalCache();
+  } else if (fileData && (toArraySafe(fileData.households).length || toArraySafe(fileData.photos).length)) {
     mergeIncomingJson(fileData, false);
-    saveLocal();
+    writeLocalCache();
   }
-  state.data.photos = state.data.photos || [];
 }
 
-function saveLocal() {
+function saveLocal(syncCloud = true, debounceMs = 150) {
   state.data.meta = state.data.meta || {};
   state.data.meta.updatedAt = new Date().toISOString();
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data));
-  } catch (_) {
-    showToast('Browser storage is full — please download your family-data.json backup.');
+  writeLocalCache();
+  if (syncCloud) {
+    scheduleCloudSync(debounceMs);
   }
 }
 
@@ -545,8 +973,11 @@ function renderGallery() {
   document.getElementById('sbNextPageBtn').disabled = state.scrapbookSpreadIndex >= totalSpreads - 1;
 }
 
-function renderManagePhotosList() {
+function renderManagePhotosList(force = false) {
   const list = document.getElementById('managePhotosList');
+  if (!list) return;
+  if (!force && list.contains(document.activeElement)) return;
+
   const photos = state.data.photos || [];
   if (!photos.length) {
     list.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">No photos uploaded yet.</div>`;
@@ -555,15 +986,38 @@ function renderManagePhotosList() {
 
   list.innerHTML = photos
     .map(
-      (ph, idx) => `<div class="manage-photo-card">
-        <img src="${ph.src}" alt="${escapeHtml(ph.caption || 'Photo')}" />
+      (ph, idx) => `<div class="manage-photo-card" data-manage-photo-card="${idx}">
+        <div class="manage-photo-thumb-wrap" data-photo-idx="${idx}" title="Click to preview full photo">
+          <img src="${ph.src}" alt="${escapeHtml(ph.caption || 'Photo')}" loading="lazy" />
+          <span class="manage-photo-num">#${String(idx + 1).padStart(2, '0')}</span>
+        </div>
+        <div class="manage-photo-fields">
+          <input type="text" class="input input-sm manage-caption-input" maxlength="120" placeholder="Caption (e.g. Family Reunion)" value="${escapeHtml(ph.caption || '')}" aria-label="Photo caption" />
+          <input type="text" class="input input-sm manage-year-input" maxlength="25" placeholder="Year / Date (e.g. 2026)" value="${escapeHtml(ph.year || '')}" aria-label="Photo year" />
+        </div>
         <div class="manage-photo-bar">
-          <span title="${escapeHtml(ph.caption || '')}">${escapeHtml(ph.caption || ph.year || 'Photo')}</span>
-          <button type="button" class="btn btn-ghost btn-sm danger" data-del-photo="${idx}">Delete</button>
+          <div class="manage-order-btns">
+            <button type="button" class="btn btn-outline btn-sm" data-move-photo="${idx}" data-move-dir="-1" ${idx === 0 ? 'disabled' : ''} title="Move earlier">&larr;</button>
+            <button type="button" class="btn btn-outline btn-sm" data-move-photo="${idx}" data-move-dir="1" ${idx === photos.length - 1 ? 'disabled' : ''} title="Move later">&rarr;</button>
+          </div>
+          <div style="display:inline-flex;gap:4px;">
+            <button type="button" class="btn btn-primary btn-sm" data-save-photo="${idx}">Save</button>
+            <button type="button" class="btn btn-ghost btn-sm danger" data-del-photo="${idx}">Delete</button>
+          </div>
         </div>
       </div>`
     )
     .join('');
+
+  list.querySelectorAll('.manage-caption-input, .manage-year-input').forEach((inp) => {
+    inp.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        const card = inp.closest('[data-manage-photo-card]');
+        card?.querySelector('[data-save-photo]')?.click();
+      }
+    });
+  });
 }
 
 /* ==================== AESTHETIC HEIRLOOM FAMILY TREE ==================== */
@@ -672,12 +1126,14 @@ function populateDropdowns() {
     : `<option value="">No households yet</option>`;
   if (prevQuick && Array.from(quickSel.options).some((o) => o.value === prevQuick)) quickSel.value = prevQuick;
 
-  document.getElementById('origTitleInput').value = state.data.origin.familyName || '';
-  document.getElementById('origHomeInput').value = state.data.origin.homeland || '';
-  document.getElementById('origSummaryInput').value = state.data.origin.summary || '';
-  document.getElementById('origIntroHeadingInput').value = state.data.origin.introHeading || 'Introduction & Family Dedication';
-  document.getElementById('origIntroSignoffInput').value = state.data.origin.introSignoff || state.data.origin.homeland || '';
-  document.getElementById('origIntroBodyInput').value = state.data.origin.introBody || '';
+  if (!document.getElementById('panel-origin')?.contains(document.activeElement)) {
+    document.getElementById('origTitleInput').value = state.data.origin.familyName || '';
+    document.getElementById('origHomeInput').value = state.data.origin.homeland || '';
+    document.getElementById('origSummaryInput').value = state.data.origin.summary || '';
+    document.getElementById('origIntroHeadingInput').value = state.data.origin.introHeading || 'Introduction & Family Dedication';
+    document.getElementById('origIntroSignoffInput').value = state.data.origin.introSignoff || state.data.origin.homeland || '';
+    document.getElementById('origIntroBodyInput').value = state.data.origin.introBody || '';
+  }
 }
 
 function switchView(view) {
@@ -726,7 +1182,11 @@ function bindNavigation() {
   document.addEventListener('keydown', (e) => {
     const lb = document.getElementById('lightboxBackdrop');
     if (lb.classList.contains('hidden')) return;
-    if (e.key === 'Escape') lb.classList.add('hidden');
+    if (e.key === 'Escape') {
+      lb.classList.add('hidden');
+      return;
+    }
+    if (e.target && e.target.matches('input, textarea, select')) return;
     if (e.key === 'ArrowLeft') document.getElementById('lightboxPrevBtn').click();
     if (e.key === 'ArrowRight') document.getElementById('lightboxNextBtn').click();
   });
@@ -738,14 +1198,57 @@ function bindNavigation() {
       return;
     }
 
+    const savePhotoBtn = e.target.closest('[data-save-photo]');
+    if (savePhotoBtn) {
+      const idx = Number(savePhotoBtn.dataset.savePhoto);
+      const card = savePhotoBtn.closest('[data-manage-photo-card]');
+      const ph = state.data.photos[idx];
+      if (ph && card) {
+        const newCap = card.querySelector('.manage-caption-input').value.trim();
+        const newYear = card.querySelector('.manage-year-input').value.trim();
+        if (!checkAntiSpam('', newCap, newYear)) return;
+        pushUndo();
+        ph.caption = newCap;
+        ph.year = newYear;
+        ph.updatedAt = new Date().toISOString();
+        saveLocal();
+        renderSummaryAndOrigin();
+        renderGallery();
+        renderManagePhotosList(true);
+        showToast('Photo caption & year updated!');
+      }
+      return;
+    }
+
+    const movePhotoBtn = e.target.closest('[data-move-photo]');
+    if (movePhotoBtn) {
+      const idx = Number(movePhotoBtn.dataset.movePhoto);
+      const dir = Number(movePhotoBtn.dataset.moveDir);
+      const targetIdx = idx + dir;
+      const photos = state.data.photos || [];
+      if (targetIdx >= 0 && targetIdx < photos.length) {
+        pushUndo();
+        const [moved] = photos.splice(idx, 1);
+        photos.splice(targetIdx, 0, moved);
+        state.data.meta.photosOrderUpdatedAt = new Date().toISOString();
+        saveLocal();
+        renderGallery();
+        renderManagePhotosList(true);
+      }
+      return;
+    }
+
     const delPhotoBtn = e.target.closest('[data-del-photo]');
     if (delPhotoBtn) {
       const idx = Number(delPhotoBtn.dataset.delPhoto);
       if (confirm('Remove this photo from the gallery?')) {
         pushUndo();
-        state.data.photos.splice(idx, 1);
+        const removed = state.data.photos.splice(idx, 1)[0];
+        if (removed?.id) markDeleted(removed.id);
         saveLocal();
-        renderAll();
+        renderSummaryAndOrigin();
+        renderGallery();
+        renderManagePhotosList(true);
         showToast('Photo removed.');
       }
       return;
@@ -1097,7 +1600,8 @@ function bindHouseholdForm() {
       },
       spouses: useGroupPortrait ? spouses.map((s) => ({ ...s, photo: '' })) : spouses,
       children,
-      note
+      note,
+      updatedAt: new Date().toISOString()
     };
 
     pushUndo();
@@ -1220,6 +1724,7 @@ function bindQuickStatusTool() {
 
     pushUndo();
     hh.children.push({ id: 'ch-' + Date.now(), name: babyName, status: 'newborn' });
+    hh.updatedAt = new Date().toISOString();
     document.getElementById('quickBabyName').value = '';
     saveLocal();
     renderAll();
@@ -1278,6 +1783,7 @@ function renderQuickStatusPeople() {
         const idx = Number(role.split(':')[1]);
         if (hh.children[idx]) hh.children[idx].status = sel.value;
       }
+      hh.updatedAt = new Date().toISOString();
       saveLocal();
       renderAll();
       showToast('Status updated!');
@@ -1315,7 +1821,8 @@ function bindGalleryTool() {
           id: 'ph-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
           caption: caption || f.name.replace(/\.[^.]+$/, ''),
           year,
-          src
+          src,
+          updatedAt: new Date().toISOString()
         });
         added++;
       } catch (_) {}
@@ -1341,7 +1848,15 @@ function bindOriginForm() {
     if (!checkAntiSpam('', familyName, homeland, summary, introHeading, introSignoff, introBody)) return;
 
     pushUndo();
-    state.data.origin = { familyName, homeland, summary, introHeading, introSignoff, introBody };
+    state.data.origin = {
+      familyName,
+      homeland,
+      summary,
+      introHeading,
+      introSignoff,
+      introBody,
+      updatedAt: new Date().toISOString()
+    };
     saveLocal();
     renderAll();
     showToast('Origin & Introduction Page saved!');
@@ -1452,9 +1967,14 @@ function openHouseholdDrawer(hhId) {
   document.getElementById('drawerDeleteHhBtn').onclick = () => {
     if (!confirm(`Delete "${hh.householdName}"? (You can click Undo right after if needed.)`)) return;
     pushUndo();
+    markDeleted(hh.id);
     state.data.households = state.data.households.filter((x) => x.id !== hh.id);
+    const nowIso = new Date().toISOString();
     state.data.households.forEach((other) => {
-      if (other.parentHouseholdId === hh.id) other.parentHouseholdId = '';
+      if (other.parentHouseholdId === hh.id) {
+        other.parentHouseholdId = '';
+        other.updatedAt = nowIso;
+      }
     });
     closeDrawer();
     saveLocal();
@@ -1515,16 +2035,22 @@ function showLightboxSlide() {
   const ph = state.data.photos[state.lightboxIndex];
   if (!ph) return;
   document.getElementById('lightboxImg').src = ph.src;
-  document.getElementById('lightboxCaption').textContent = ph.caption || 'Family Photo';
+  document.getElementById('lightboxCaption').textContent = ph.caption || 'Cherished Memory';
   document.getElementById('lightboxYear').textContent = ph.year || '';
+  document.getElementById('lightboxCaptionInput').value = ph.caption || '';
+  document.getElementById('lightboxYearInput').value = ph.year || '';
+  document.getElementById('lightboxEditForm').classList.add('hidden');
 }
 
 function bindModals() {
   document.getElementById('closeDrawerBtn').onclick = closeDrawer;
   document.getElementById('hhDrawerBackdrop').onclick = (e) => { if (e.target.id === 'hhDrawerBackdrop') closeDrawer(); };
 
-  // Lightbox
+  // Lightbox (with inline Edit Caption & Year)
   document.getElementById('closeLightboxBtn').onclick = () => document.getElementById('lightboxBackdrop').classList.add('hidden');
+  document.getElementById('lightboxBackdrop').addEventListener('click', (e) => {
+    if (e.target.id === 'lightboxBackdrop') document.getElementById('lightboxBackdrop').classList.add('hidden');
+  });
   document.getElementById('lightboxPrevBtn').onclick = () => {
     const len = state.data.photos.length;
     if (!len) return;
@@ -1537,20 +2063,87 @@ function bindModals() {
     state.lightboxIndex = (state.lightboxIndex + 1) % len;
     showLightboxSlide();
   };
+
+  document.getElementById('toggleLightboxEditBtn').onclick = () => {
+    const form = document.getElementById('lightboxEditForm');
+    const ph = state.data.photos[state.lightboxIndex];
+    if (!ph) return;
+    const willOpen = form.classList.contains('hidden');
+    if (willOpen) {
+      document.getElementById('lightboxCaptionInput').value = ph.caption || '';
+      document.getElementById('lightboxYearInput').value = ph.year || '';
+      form.classList.remove('hidden');
+      document.getElementById('lightboxCaptionInput').focus();
+    } else {
+      form.classList.add('hidden');
+    }
+  };
+
+  document.getElementById('cancelLightboxEditBtn').onclick = () => {
+    document.getElementById('lightboxEditForm').classList.add('hidden');
+  };
+
+  document.getElementById('lightboxEditForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const ph = state.data.photos[state.lightboxIndex];
+    if (!ph) return;
+    const newCap = document.getElementById('lightboxCaptionInput').value.trim();
+    const newYear = document.getElementById('lightboxYearInput').value.trim();
+    if (!checkAntiSpam('', newCap, newYear)) return;
+
+    pushUndo();
+    ph.caption = newCap;
+    ph.year = newYear;
+    ph.updatedAt = new Date().toISOString();
+    saveLocal();
+    renderAll();
+    showLightboxSlide();
+    showToast('Photo caption & year saved!');
+  });
   document.getElementById('deletePhotoFromLightboxBtn').onclick = () => {
     if (!confirm('Remove this photo from the gallery?')) return;
     pushUndo();
-    state.data.photos.splice(state.lightboxIndex, 1);
+    const removed = state.data.photos.splice(state.lightboxIndex, 1)[0];
+    if (removed?.id) markDeleted(removed.id);
     document.getElementById('lightboxBackdrop').classList.add('hidden');
     saveLocal();
     renderAll();
     showToast('Photo deleted.');
   };
 
-  // JSON Share / Merge Modal
+  // Live Cloud Sync & JSON Share / Merge Modal
   const jsonModal = document.getElementById('jsonModalBackdrop');
-  document.getElementById('openJsonModalBtn').onclick = () => jsonModal.classList.remove('hidden');
+  document.getElementById('openJsonModalBtn').onclick = () => {
+    updateCloudUiStatus(state.cloudStatus);
+    jsonModal.classList.remove('hidden');
+  };
   document.getElementById('closeJsonModalBtn').onclick = () => jsonModal.classList.add('hidden');
+
+  document.getElementById('syncNowBtn').onclick = () => {
+    syncWithCloud({ forcePush: true, showToastOnSuccess: true });
+  };
+
+  document.getElementById('saveFirebaseUrlBtn').onclick = async () => {
+    const raw = document.getElementById('firebaseUrlInput').value;
+    const cleanUrl = normalizeFirebaseUrl(raw);
+    if (!cleanUrl) {
+      showToast('Please paste a valid https://...firebaseio.com or ...firebasedatabase.app URL.');
+      return;
+    }
+    localStorage.setItem(CLOUD_URL_KEY, cleanUrl);
+    document.getElementById('firebaseUrlInput').value = cleanUrl;
+    await syncWithCloud({ forcePush: true, showToastOnSuccess: true });
+  };
+
+  document.getElementById('copyFirebaseRulesBtn').onclick = async () => {
+    const rulesText = document.getElementById('firebaseRulesPre').textContent;
+    try {
+      await navigator.clipboard.writeText(rulesText);
+      showToast('Copied Firebase Rules to clipboard!');
+    } catch (_) {
+      showToast('Select and copy the rules box manually.');
+    }
+  };
 
   document.getElementById('downloadJsonBtn').onclick = async () => {
     const jsonStr = JSON.stringify(state.data, null, 2);
@@ -1625,7 +2218,8 @@ function bindModals() {
       state.data.origin.introHeading = document.getElementById('studioIntroHeading').value;
       state.data.origin.introSignoff = document.getElementById('studioIntroSignoff').value;
       state.data.origin.introBody = document.getElementById('studioIntroBody').value;
-      saveLocal();
+      state.data.origin.updatedAt = new Date().toISOString();
+      saveLocal(true, 800);
       populateDropdowns();
       refreshAlbumStudioPreview();
     });
@@ -1908,21 +2502,30 @@ function buildKeepsakeAlbumHtml() {
 
 function mergeIncomingJson(incoming, recordUndo = true) {
   let added = 0, updated = 0, photos = 0;
+  const nowIso = new Date().toISOString();
   if (recordUndo) pushUndo();
 
   if (incoming.origin?.familyName) {
-    state.data.origin = { ...state.data.origin, ...incoming.origin };
+    state.data.origin = {
+      ...state.data.origin,
+      ...incoming.origin,
+      updatedAt: recordUndo ? nowIso : incoming.origin.updatedAt || state.data.origin.updatedAt || ''
+    };
   }
 
-  if (Array.isArray(incoming.households)) {
+  const incomingHouseholds = toArraySafe(incoming.households);
+  if (incomingHouseholds.length) {
     const byId = new Map(state.data.households.map((h) => [h.id, h]));
     const idRemap = new Map();
 
-    incoming.households.forEach((inc) => {
+    incomingHouseholds.forEach((inc) => {
       if (!inc?.householdName || hasSpam(inc.householdName, inc.head?.name, inc.note)) return;
+      if (recordUndo && inc.id && state.data.meta?.deletedIds) {
+        delete state.data.meta.deletedIds[inc.id];
+      }
 
       if (byId.has(inc.id)) {
-        Object.assign(byId.get(inc.id), inc);
+        Object.assign(byId.get(inc.id), inc, recordUndo ? { updatedAt: nowIso } : {});
         updated++;
         return;
       }
@@ -1953,15 +2556,22 @@ function mergeIncomingJson(incoming, recordUndo = true) {
           }
         });
         const existingKids = new Map((dup.children || []).map((c) => [normKey(c.name), c]));
-        (inc.children || []).forEach((ic) => {
+        toArraySafe(inc.children).forEach((ic) => {
           const k = normKey(ic.name);
           if (existingKids.has(k)) existingKids.get(k).status = ic.status;
           else dup.children.push(ic);
         });
+        if (recordUndo) dup.updatedAt = nowIso;
         updated++;
       } else {
-        state.data.households.push(inc);
-        byId.set(inc.id, inc);
+        const cleanInc = {
+          ...inc,
+          spouses: incSpouses,
+          children: toArraySafe(inc.children),
+          updatedAt: recordUndo ? nowIso : inc.updatedAt || nowIso
+        };
+        state.data.households.push(cleanInc);
+        byId.set(cleanInc.id, cleanInc);
         added++;
       }
     });
@@ -1976,9 +2586,12 @@ function mergeIncomingJson(incoming, recordUndo = true) {
   }
 
   const seenFp = new Set((state.data.photos || []).map((p) => photoFingerprint(p.src)));
-  (incoming.photos || []).forEach((ph) => {
+  toArraySafe(incoming.photos).forEach((ph) => {
     const fp = photoFingerprint(ph.src);
     if (!seenFp.has(fp)) {
+      if (recordUndo && ph.id && state.data.meta?.deletedIds) {
+        delete state.data.meta.deletedIds[ph.id];
+      }
       state.data.photos.push(ph);
       seenFp.add(fp);
       photos++;

@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=12" />
+  <link rel="stylesheet" href="./styles.css?v=15" />
 </head>
 <body>
   <div id="webAppShell">
@@ -30,9 +30,10 @@
 
       <div class="header-actions">
         <button type="button" class="btn btn-ghost btn-sm hidden" id="undoBtn" title="Undo last change">&#8630; Undo</button>
-        <button type="button" class="btn btn-outline btn-sm" id="openJsonModalBtn">
-          <span class="label-full">JSON Share / Merge</span>
-          <span class="label-compact">JSON Share</span>
+        <button type="button" class="btn btn-outline btn-sm sync-header-btn" id="openJsonModalBtn" title="Live Cloud Sync &amp; JSON Backup">
+          <span class="sync-dot is-unconfigured" id="syncStatusDot" aria-hidden="true"></span>
+          <span class="label-full" id="syncStatusLabelFull">Setup Live Sync</span>
+          <span class="label-compact" id="syncStatusLabelCompact">Live Sync</span>
         </button>
         <button type="button" class="btn btn-primary btn-sm" id="openPrintModalBtn">
           <span class="label-full">&#10024; Export Keepsake Album</span>
@@ -380,7 +381,7 @@
           <div class="panel-header">
             <div>
               <h3>Manage Family Photo Gallery</h3>
-              <p class="muted">Upload new family pictures or delete photos below.</p>
+              <p class="muted">Upload new family pictures, edit captions &amp; years, reorder snapshots, or remove photos below.</p>
             </div>
           </div>
 
@@ -486,38 +487,73 @@
         <button type="button" class="lightbox-arrow next" id="lightboxNextBtn" aria-label="Next">&rsaquo;</button>
       </div>
       <div class="lightbox-footer">
-        <div>
+        <div class="lightbox-meta-text" id="lightboxMetaDisplay">
           <strong id="lightboxCaption"></strong>
           <small id="lightboxYear"></small>
         </div>
-        <button type="button" class="btn btn-ghost btn-sm danger" id="deletePhotoFromLightboxBtn">Delete Photo</button>
+        <div class="lightbox-actions">
+          <button type="button" class="btn btn-outline btn-sm lightbox-edit-btn" id="toggleLightboxEditBtn">&#9998; Edit Caption / Year</button>
+          <button type="button" class="btn btn-ghost btn-sm danger" id="deletePhotoFromLightboxBtn">Delete</button>
+        </div>
       </div>
+      <form class="lightbox-edit-panel hidden" id="lightboxEditForm">
+        <input type="text" id="lightboxCaptionInput" class="input input-sm" maxlength="120" placeholder="Photo caption (e.g. Christmas Reunion)" />
+        <input type="text" id="lightboxYearInput" class="input input-sm lightbox-year-field" maxlength="25" placeholder="Year / Date (e.g. 2026)" />
+        <button type="submit" class="btn btn-primary btn-sm">Save</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="cancelLightboxEditBtn">Cancel</button>
+      </form>
     </div>
   </div>
 
-  <!-- JSON Share / Merge Modal (JSON ONLY — No Database, No Accidental Reset Button) -->
+  <!-- Live Cloud Sync & JSON Backup Modal -->
   <div class="modal-backdrop no-print hidden" id="jsonModalBackdrop" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-top">
-        <h3>JSON Share &amp; Merge</h3>
+        <h3>Live Family Sync &amp; Backup</h3>
         <button type="button" class="icon-close" id="closeJsonModalBtn" aria-label="Close">&times;</button>
       </div>
-      <p class="muted" style="margin-bottom:14px;">
-        Relatives can fill out their household, download/share the JSON file, and send it to you. Merging combines households and photos automatically while skipping duplicates.
-      </p>
+
+      <div class="cloud-banner" id="cloudStatusBanner">
+        <div class="cloud-banner-info">
+          <strong id="cloudBannerTitle">Live Cloud Sync Not Connected Yet</strong>
+          <small id="cloudBannerSub">Connect your free Firebase Realtime Database URL once so all relatives share updates automatically.</small>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm hidden" id="syncNowBtn">&#8635; Sync Now</button>
+      </div>
+
+      <div class="action-box cloud-setup-box" id="cloudSetupBox" style="margin-bottom:12px;">
+        <strong>Connect Free Firebase Realtime Database</strong>
+        <p class="muted">Paste your Firebase Realtime Database URL (<code>https://...-default-rtdb...firebasedatabase.app</code>) to test right away, then save it in <code>app.js</code> so every relative's phone connects automatically.</p>
+        <div class="cloud-input-row">
+          <input type="text" id="firebaseUrlInput" class="input input-sm" placeholder="https://your-family-default-rtdb.firebaseio.com" />
+          <button type="button" class="btn btn-primary btn-sm" id="saveFirebaseUrlBtn">Connect &amp; Sync</button>
+        </div>
+        <details class="rules-details">
+          <summary>Recommended Firebase Rules (No 30-Day Expiry &amp; Anti-Wipe)</summary>
+          <pre class="rules-code-box" id="firebaseRulesPre">{
+  "rules": {
+    "yambaoFamilyAlbum": {
+      ".read": true,
+      ".write": "newData.exists() && newData.hasChild('origin')"
+    }
+  }
+}</pre>
+          <button type="button" class="btn btn-outline btn-sm" id="copyFirebaseRulesBtn">Copy Firebase Rules</button>
+        </details>
+      </div>
 
       <div class="json-actions-stack">
         <div class="action-box">
-          <strong>1. Export / Send Filled-Out Family File</strong>
-          <p class="muted">Download or share your updated <code>family-data.json</code> file.</p>
-          <button type="button" class="btn btn-primary btn-sm" id="downloadJsonBtn">Download / Share family-data.json</button>
+          <strong>Backup: Download family-data.json</strong>
+          <p class="muted">Save a personal offline backup copy of your entire family album and photos anytime.</p>
+          <button type="button" class="btn btn-outline btn-sm" id="downloadJsonBtn">Download / Share family-data.json</button>
         </div>
 
         <div class="action-box">
-          <strong>2. Merge a Relative's JSON File</strong>
-          <p class="muted">Combine a relative's household updates into your album safely (duplicate-protected).</p>
+          <strong>Import / Merge a .json Backup File</strong>
+          <p class="muted">Combine households and photos from a saved <code>.json</code> file safely (duplicate-protected).</p>
           <label class="btn btn-outline btn-sm file-upload-btn">
-            Choose Relative's .json File to Merge
+            Choose .json File to Merge
             <input type="file" id="mergeJsonInput" accept=".json,application/json" hidden />
           </label>
         </div>
@@ -582,6 +618,6 @@
   <!-- Dedicated Aesthetic Print Book Target (Only visible during Export / PDF Print) -->
   <div id="keepsakePrintBook" aria-hidden="true"></div>
 
-  <script src="./app.js?v=12"></script>
+  <script src="./app.js?v=15"></script>
 </body>
 </html>
