@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=10" />
+  <link rel="stylesheet" href="./styles.css?v=11" />
 </head>
 <body>
   <div id="webAppShell">
@@ -16,7 +16,12 @@
   <header class="site-header no-print">
     <div class="header-inner">
       <div class="brand" id="brandHomeBtn" role="button" tabindex="0">
-        <div class="brand-badge" aria-hidden="true">&#127969;</div>
+        <div class="brand-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <path d="M4 10.5L12 4L20 10.5V19C20 19.55 19.55 20 19 20H5C4.45 20 4 19.55 4 19V10.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+            <path d="M9.5 20V13.5H14.5V20" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          </svg>
+        </div>
         <div class="brand-copy">
           <h1 class="brand-title" id="headerFamilyName">Consolacion Jurado &amp; Florencio Yambao Sr. Family Album</h1>
           <span class="brand-sub" id="headerHomeland">Prepared by Luise Yambao (2026)</span>
@@ -169,7 +174,7 @@
         <div class="tool-grid" role="tablist" aria-label="Fill out options">
           <button type="button" class="tool-card active" data-tool="household">
             <span class="tool-emoji" aria-hidden="true">&#128106;</span>
-            <div>
+            <div class="tool-card-copy">
               <strong>Add / Edit Household</strong>
               <small>Family portrait, couple, children, newborns &amp; deceased</small>
             </div>
@@ -177,7 +182,7 @@
 
           <button type="button" class="tool-card" data-tool="quickstatus">
             <span class="tool-emoji" aria-hidden="true">&#128221;</span>
-            <div>
+            <div class="tool-card-copy">
               <strong>Quick Newborn / Deceased</strong>
               <small>Quickly update anyone's status or add a newborn</small>
             </div>
@@ -185,7 +190,7 @@
 
           <button type="button" class="tool-card" data-tool="photos">
             <span class="tool-emoji" aria-hidden="true">&#128247;</span>
-            <div>
+            <div class="tool-card-copy">
               <strong>Manage Photo Gallery</strong>
               <small>Upload new photos or remove old ones</small>
             </div>
@@ -193,7 +198,7 @@
 
           <button type="button" class="tool-card" data-tool="origin">
             <span class="tool-emoji" aria-hidden="true">&#127968;</span>
-            <div>
+            <div class="tool-card-copy">
               <strong>Origin &amp; Album Intro</strong>
               <small>Edit title, summary &amp; export introduction page</small>
             </div>
@@ -577,6 +582,6 @@
   <!-- Dedicated Aesthetic Print Book Target (Only visible during Export / PDF Print) -->
   <div id="keepsakePrintBook" aria-hidden="true"></div>
 
-  <script src="./app.js?v=10"></script>
+  <script src="./app.js?v=11"></script>
 </body>
 </html>

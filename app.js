@@ -137,7 +137,7 @@ function getPersonCameoUri(name, status = 'living') {
     <defs><linearGradient id="cg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${bg1}"/><stop offset="100%" stop-color="${bg2}"/></linearGradient></defs>
     <circle cx="60" cy="60" r="58" fill="url(#cg)"/>
     <circle cx="60" cy="60" r="50" fill="none" stroke="${ring}" stroke-width="1.2" stroke-dasharray="3 2" opacity="0.65"/>
-    <text x="60" y="71" text-anchor="middle" font-family="Georgia, serif" font-size="34" font-weight="bold" fill="${fg}">${escapeXml(initials)}</text>
+    <text x="60" y="60" text-anchor="middle" dominant-baseline="central" font-family="Georgia, serif" font-size="34" font-weight="bold" fill="${fg}">${escapeXml(initials)}</text>
   </svg>`;
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }
