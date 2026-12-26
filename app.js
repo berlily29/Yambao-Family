@@ -1217,7 +1217,7 @@ function renderGallery() {
         ${ph.year ? `<span class="sb-date-stamp">${escapeHtml(ph.year)}</span>` : ''}
       </div>
       <figcaption class="sb-caption-area">
-        <span class="sb-caption-text">${escapeHtml(ph.caption || 'Cherished Memory')}</span>
+        <span class="sb-caption-text">${escapeHtml(ph.caption || '')}</span>
         <span class="sb-index-num">${numLabel}</span>
       </figcaption>
     </figure>`;
@@ -1636,6 +1636,8 @@ const EX_OR_SEPARATE_ROLES = new Set([
   'Ex-Wife',
   'Ex-Husband',
   'Ex-Partner',
+  'Ex-Girlfriend',
+  'Ex-Boyfriend',
   'Former Wife',
   'Former Husband',
   'Mother of Child',
@@ -1771,12 +1773,19 @@ function addSpouseRow(name = '', role = 'Partner', status = 'living', id = '', p
       </label>
       <button type="button" class="btn btn-ghost btn-sm danger clear-spouse-photo-btn ${photo ? '' : 'hidden'}" title="Remove photo">&times;</button>
     </div>
-    <input type="text" class="input input-sm spouse-name-input" maxlength="70" placeholder="Spouse / Ex-Spouse / Partner full name" value="${escapeHtml(name)}" />
+    <input type="text" class="input input-sm spouse-name-input" maxlength="70" placeholder="Spouse / Girlfriend / Boyfriend / Partner name" value="${escapeHtml(name)}" />
     <select class="input input-sm spouse-role-select" aria-label="Relationship role">
-      <optgroup label="Current / Primary">
+      <optgroup label="Married / Primary">
         ${opt('Partner', 'Spouse / Partner')}
         ${opt('Wife', 'Wife')}
         ${opt('Husband', 'Husband')}
+      </optgroup>
+      <optgroup label="Unmarried / Engaged / Dating">
+        ${opt('Girlfriend', 'Girlfriend')}
+        ${opt('Boyfriend', 'Boyfriend')}
+        ${opt('Fiancée', 'Fiancée')}
+        ${opt('Fiancé', 'Fiancé')}
+        ${opt('Live-In Partner', 'Live-In Partner')}
       </optgroup>
       <optgroup label="1st / 2nd / 3rd Marriage">
         ${opt('1st Wife', '1st Wife')}
@@ -1792,12 +1801,14 @@ function addSpouseRow(name = '', role = 'Partner', status = 'living', id = '', p
         ${opt('Ex-Wife', 'Ex-Wife')}
         ${opt('Ex-Husband', 'Ex-Husband')}
         ${opt('Ex-Partner', 'Ex-Partner')}
+        ${opt('Ex-Girlfriend', 'Ex-Girlfriend')}
+        ${opt('Ex-Boyfriend', 'Ex-Boyfriend')}
         ${opt('Former Wife', 'Former Wife')}
         ${opt('Former Husband', 'Former Husband')}
         ${opt('Late Wife', 'Late Wife')}
         ${opt('Late Husband', 'Late Husband')}
       </optgroup>
-      <optgroup label="Co-Parent / Unmarried">
+      <optgroup label="Co-Parent">
         ${opt('Mother of Child', 'Mother of Child')}
         ${opt('Father of Child', 'Father of Child')}
         ${opt('Co-Parent', 'Co-Parent')}
@@ -1863,12 +1874,25 @@ function addSpouseRow(name = '', role = 'Partner', status = 'living', id = '', p
   refreshChildUnionDropdowns();
 }
 
+function refreshChildRowOrderStates() {
+  const rows = Array.from(document.querySelectorAll('#childrenRowsContainer .child-row'));
+  rows.forEach((r, idx) => {
+    const badge = r.querySelector('.child-order-badge');
+    if (badge) badge.textContent = `#${idx + 1}`;
+    const upBtn = r.querySelector('.move-child-up');
+    const downBtn = r.querySelector('.move-child-down');
+    if (upBtn) upBtn.disabled = idx === 0;
+    if (downBtn) downBtn.disabled = idx === rows.length - 1;
+  });
+}
+
 function addChildRow(name = '', status = 'living', id = '', unionLabel = '') {
   const container = document.getElementById('childrenRowsContainer');
   const row = document.createElement('div');
   row.className = 'child-row single-union';
   row.dataset.childId = id || 'ch-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5);
   row.innerHTML = `
+    <span class="child-order-badge">#1</span>
     <input type="text" class="input input-sm child-name-input" maxlength="70" placeholder="Child's full name" value="${escapeHtml(name)}" />
     <select class="input input-sm child-union-select hidden" data-saved-union="${escapeHtml(unionLabel)}"></select>
     <select class="input input-sm child-status-select">
@@ -1876,7 +1900,11 @@ function addChildRow(name = '', status = 'living', id = '', unionLabel = '') {
       <option value="newborn" ${status === 'newborn' ? 'selected' : ''}>Newborn &#10024;</option>
       <option value="deceased" ${status === 'deceased' ? 'selected' : ''}>Deceased</option>
     </select>
-    <button type="button" class="btn btn-ghost btn-sm danger remove-child-btn" aria-label="Remove child">&times;</button>
+    <div class="child-row-actions">
+      <button type="button" class="btn btn-outline btn-sm child-move-btn move-child-up" title="Move older (up)" aria-label="Move child up">&uarr;</button>
+      <button type="button" class="btn btn-outline btn-sm child-move-btn move-child-down" title="Move younger (down)" aria-label="Move child down">&darr;</button>
+      <button type="button" class="btn btn-ghost btn-sm danger remove-child-btn" title="Remove child row" aria-label="Remove child">&times;</button>
+    </div>
   `;
   const unionSel = row.querySelector('.child-union-select');
   unionSel.addEventListener('change', () => {
@@ -1887,9 +1915,35 @@ function addChildRow(name = '', status = 'living', id = '', unionLabel = '') {
       delete unionSel.dataset.selectedSpouseId;
     }
   });
-  row.querySelector('.remove-child-btn').onclick = () => row.remove();
+
+  row.querySelector('.move-child-up').onclick = () => {
+    const prev = row.previousElementSibling;
+    if (prev) {
+      container.insertBefore(row, prev);
+      refreshChildRowOrderStates();
+    }
+  };
+
+  row.querySelector('.move-child-down').onclick = () => {
+    const next = row.nextElementSibling;
+    if (next) {
+      container.insertBefore(next, row);
+      refreshChildRowOrderStates();
+    }
+  };
+
+  row.querySelector('.remove-child-btn').onclick = () => {
+    const cName = row.querySelector('.child-name-input').value.trim();
+    if (cName && !confirm(`Remove "${cName}" from this household's children list? (Any separate household card under their name stays intact.)`)) {
+      return;
+    }
+    row.remove();
+    refreshChildRowOrderStates();
+  };
+
   container.appendChild(row);
   refreshChildUnionDropdowns();
+  refreshChildRowOrderStates();
 }
 
 function syncHeadAvatarPreview() {
@@ -2112,7 +2166,7 @@ function bindHouseholdForm() {
         state.pendingHhGallery.push({
           id: 'hph-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
           src,
-          caption: f.name.replace(/\.[^.]+$/, ''),
+          caption: '',
           year: ''
         });
       } catch (_) {}
@@ -2208,6 +2262,22 @@ function bindHouseholdForm() {
     const idx = state.data.households.findIndex((h) => h.id === hhObj.id);
     if (idx >= 0) state.data.households[idx] = hhObj;
     else state.data.households.push(hhObj);
+
+    // Auto-reconnect any orphaned child households if a previously deleted parent household is re-added!
+    const nowIso = new Date().toISOString();
+    state.data.households.forEach((other) => {
+      if (other.id !== hhObj.id && !other.parentHouseholdId && other.orphanedFromName) {
+        if (
+          normKey(other.orphanedFromName) === normKey(hhObj.householdName) ||
+          normKey(other.orphanedFromHead) === normKey(hhObj.head?.name)
+        ) {
+          other.parentHouseholdId = hhObj.id;
+          delete other.orphanedFromName;
+          delete other.orphanedFromHead;
+          other.updatedAt = nowIso;
+        }
+      }
+    });
 
     resetHouseholdForm();
     saveLocal();
@@ -2423,7 +2493,7 @@ function bindGalleryTool() {
         existingFp.add(fp);
         state.data.photos.unshift({
           id: 'ph-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-          caption: caption || f.name.replace(/\.[^.]+$/, ''),
+          caption,
           year,
           src,
           updatedAt: new Date().toISOString()
@@ -2559,7 +2629,7 @@ function openHouseholdDrawer(hhId) {
                 .map(
                   (gp, gIdx) => `<div class="drawer-hh-photo" data-hh-photo-idx="${gIdx}" data-hh-photo-owner="${escapeHtml(hh.id)}">
                     <img src="${gp.src}" alt="${escapeHtml(gp.caption || 'Household memory')}" loading="lazy" />
-                    <div class="drawer-hh-photo-cap">${escapeHtml(gp.caption || gp.year || `Photo #${gIdx + 1}`)}</div>
+                    ${gp.caption || gp.year ? `<div class="drawer-hh-photo-cap">${escapeHtml(gp.caption || gp.year)}</div>` : ''}
                   </div>`
                 )
                 .join('')}
@@ -2587,7 +2657,16 @@ function openHouseholdDrawer(hhId) {
     renderQuickStatusPeople();
   };
   document.getElementById('drawerDeleteHhBtn').onclick = () => {
-    if (!confirm(`Delete "${hh.householdName}"? (You can click Undo right after if needed.)`)) return;
+    const connectedKids = state.data.households.filter((x) => x.parentHouseholdId === hh.id);
+    if (connectedKids.length > 0) {
+      const typed = prompt(
+        `⚠️ "${hh.householdName}" has ${connectedKids.length} connected child household(s) underneath it!\n\nDeleting this household will disconnect those ${connectedKids.length} child household(s) (unless you click Undo right after).\n\nType DELETE in capital letters to confirm, or click Cancel to keep it safe:`
+      );
+      if (typed !== 'DELETE') return;
+    } else {
+      if (!confirm(`Delete "${hh.householdName}"? (You can click Undo right after if needed.)`)) return;
+    }
+
     pushUndo();
     markDeleted(hh.id);
     state.data.households = state.data.households.filter((x) => x.id !== hh.id);
@@ -2595,13 +2674,15 @@ function openHouseholdDrawer(hhId) {
     state.data.households.forEach((other) => {
       if (other.parentHouseholdId === hh.id) {
         other.parentHouseholdId = '';
+        other.orphanedFromName = hh.householdName || '';
+        other.orphanedFromHead = hh.head?.name || '';
         other.updatedAt = nowIso;
       }
     });
     closeDrawer();
     saveLocal();
     renderAll();
-    showToast('Household removed.');
+    showToast('Household removed (click Undo in top bar to restore).');
   };
 
   document.querySelectorAll('[data-branch-child]').forEach((btn) => {
@@ -2759,7 +2840,7 @@ function showLightboxSlide() {
   const ph = list[state.lightboxIndex];
   if (!ph) return;
   document.getElementById('lightboxImg').src = ph.src;
-  document.getElementById('lightboxCaption').textContent = ph.caption || 'Cherished Memory';
+  document.getElementById('lightboxCaption').textContent = ph.caption || '';
   document.getElementById('lightboxYear').textContent = ph.year || '';
   document.getElementById('lightboxCaptionInput').value = ph.caption || '';
   document.getElementById('lightboxYearInput').value = ph.year || '';

@@ -1770,13 +1770,37 @@ input[type="file"].input {
 
 .child-row {
   display: grid;
-  grid-template-columns: 1fr 165px 145px auto;
+  grid-template-columns: 30px 1fr 165px 140px auto;
   gap: 8px;
   align-items: center;
 }
 
 .child-row.single-union {
-  grid-template-columns: 1fr 150px auto;
+  grid-template-columns: 30px 1fr 145px auto;
+}
+
+.child-order-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 0;
+  text-align: center;
+  user-select: none;
+}
+
+.child-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.child-move-btn {
+  padding: 5px 8px;
+  font-size: 0.8rem;
+  line-height: 1;
 }
 
 .form-footer {
@@ -2418,8 +2442,13 @@ input[type="file"].input {
   }
 
   .spouse-row .remove-spouse-btn,
-  .child-row .remove-child-btn {
+  .child-row .child-row-actions {
     justify-self: end;
+  }
+
+  .child-row .child-order-badge {
+    justify-self: start;
+    padding-inline: 8px;
   }
 
   .children-chips {
