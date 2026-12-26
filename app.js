@@ -896,12 +896,205 @@ function statusBadgeHtml(status) {
   return `<span class="badge badge-living">Living</span>`;
 }
 
+/* ==================== LINEAGE BIRTH-ORDER & DIRECT-DESCENDANT SORTING ==================== */
+function cleanPersonBaseKey(name) {
+  return normKey(name)
+    .replace(/\b(jr|sr|ii|iii|iv)\b$/g, '')
+    .trim();
+}
+
+function getChildBirthRank(parentHh, childHh) {
+  const pKids = parentHh?.children || [];
+  if (!pKids.length || !childHh) return 9999;
+
+  const adultNames = [childHh.head?.name, ...getSpouses(childHh).map((s) => s.name)].filter(Boolean);
+  const adultExact = adultNames.map(normKey);
+  const adultBase = adultNames.map(cleanPersonBaseKey);
+
+  // 1. Exact normalized match on Head or Spouse name
+  for (let i = 0; i < pKids.length; i++) {
+    const ck = normKey(pKids[i].name);
+    if (ck && adultExact.includes(ck)) return i;
+  }
+
+  // 2. Base match ignoring Jr/Sr suffix or prefix match (e.g. "Florencio Jurado Yambao" <-> "Florencio Jurado Yambao Jr")
+  for (let i = 0; i < pKids.length; i++) {
+    const cb = cleanPersonBaseKey(pKids[i].name);
+    if (!cb) continue;
+    if (adultBase.some((ab) => ab === cb || ab.startsWith(cb + ' ') || cb.startsWith(ab + ' '))) {
+      return i;
+    }
+  }
+
+  // 3. First + Last name match (handles married surname changes for daughters!)
+  for (let i = 0; i < pKids.length; i++) {
+    const parts = cleanPersonBaseKey(pKids[i].name).split(' ').filter(Boolean);
+    if (parts.length >= 2) {
+      const firstToken = parts[0];
+      const maidenToken = parts[parts.length - 1];
+      if (
+        adultBase.some((ab) => {
+          const aParts = ab.split(' ').filter(Boolean);
+          return aParts[0] === firstToken && aParts.includes(maidenToken);
+        })
+      ) {
+        return i;
+      }
+    }
+  }
+
+  return 9999;
+}
+
+function sortHouseholdsByLineage(households = []) {
+  const list = [...households];
+  const byId = new Map(list.map((h) => [h.id, h]));
+  const indexMap = new Map(list.map((h, idx) => [h.id, idx]));
+  const pathMemo = new Map();
+
+  const getPath = (hh, visited = new Set()) => {
+    if (!hh) return [9999];
+    if (pathMemo.has(hh.id)) return pathMemo.get(hh.id);
+    if (visited.has(hh.id)) return [indexMap.get(hh.id) ?? 9999];
+
+    const nextVisited = new Set(visited);
+    nextVisited.add(hh.id);
+
+    const parent = hh.parentHouseholdId ? byId.get(hh.parentHouseholdId) : null;
+    let path;
+    if (!parent) {
+      path = [0, indexMap.get(hh.id) ?? 0];
+    } else {
+      const rank = getChildBirthRank(parent, hh);
+      path = [...getPath(parent, nextVisited), rank, indexMap.get(hh.id) ?? 0];
+    }
+    pathMemo.set(hh.id, path);
+    return path;
+  };
+
+  return list.sort((a, b) => {
+    const genDiff = (Number(a.generation) || 1) - (Number(b.generation) || 1);
+    if (genDiff !== 0) return genDiff;
+    const pa = getPath(a);
+    const pb = getPath(b);
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+      const va = pa[i] ?? -1;
+      const vb = pb[i] ?? -1;
+      if (va !== vb) return va - vb;
+    }
+    return 0;
+  });
+}
+
+function renderHouseholdAlbumCard(h) {
+  const parentHh = h.parentHouseholdId ? getHousehold(h.parentHouseholdId) : null;
+  const kids = h.children || [];
+  const cameos = getHouseholdAdultCameos(h);
+  const unionGroups = groupChildrenByUnion(kids);
+
+  const topVisualHtml = h.familyPortrait
+    ? `<div class="hh-portrait-wrap">
+        <img src="${h.familyPortrait}" alt="${escapeHtml(h.householdName)}" loading="lazy" />
+        <span class="hh-gen-tag">${ordinalGen(Number(h.generation) || 1)}</span>
+      </div>`
+    : `<div class="hh-cameos-banner">
+        <span class="hh-gen-tag">${ordinalGen(Number(h.generation) || 1)}</span>
+        <div class="hh-cameos-row">
+          ${cameos
+            .map(
+              (c) => `<div class="cameo-item ${c.status === 'deceased' ? 'is-deceased' : ''}">
+                <img class="cameo-avatar" src="${c.src}" alt="${escapeHtml(c.name)}" loading="lazy" />
+                <span class="cameo-name">${escapeHtml(c.name)}</span>
+                <span class="cameo-role">${escapeHtml(c.role)}${c.status === 'deceased' ? ' · †' : ''}</span>
+              </div>`
+            )
+            .join('')}
+        </div>
+      </div>`;
+
+  return `<div class="hh-card" data-hh-id="${escapeHtml(h.id)}">
+    ${topVisualHtml}
+    <div class="hh-body">
+      <div>
+        <div class="hh-title">${escapeHtml(h.householdName)}</div>
+        ${parentHh ? `<div class="hh-parent-link">From: ${escapeHtml(parentHh.householdName)}</div>` : ''}
+      </div>
+
+      ${
+        h.address || h.phone
+          ? `<div class="hh-contact-meta">
+              ${h.address ? `<span>&#128205; ${escapeHtml(h.address)}</span>` : ''}
+              ${h.phone ? `<span>&#128222; ${escapeHtml(h.phone)}</span>` : ''}
+            </div>`
+          : ''
+      }
+
+      <div class="hh-parents-box">
+        <div class="person-line ${h.head?.status === 'deceased' ? 'is-deceased' : ''}">
+          <span>${escapeHtml(h.head?.name || '')}</span>
+          ${statusBadgeHtml(h.head?.status || 'living')}
+        </div>
+        ${getSpouses(h)
+          .map(
+            (sp) => `<div class="person-line ${sp.status === 'deceased' ? 'is-deceased' : ''}">
+              <span>${escapeHtml(sp.name)}${sp.role && sp.role !== 'Partner' ? ` <small class="muted">(${escapeHtml(sp.role)})</small>` : ''}</span>
+              ${statusBadgeHtml(sp.status || 'living')}
+            </div>`
+          )
+          .join('')}
+      </div>
+
+      <div class="hh-children-section">
+        <span class="hh-children-label">Children (${kids.length})</span>
+        ${
+          kids.length
+            ? unionGroups
+                .map(
+                  (grp) => `<div class="union-subblock">
+                    ${grp.label ? `<div class="union-subtitle">${escapeHtml(grp.label)}</div>` : ''}
+                    <div class="children-chips">
+                      ${grp.items
+                        .map(
+                          (c) => `<span class="child-chip status-${escapeHtml(c.status || 'living')}">
+                            <span class="child-chip-name">${escapeHtml(c.name)}</span>
+                            <span>${c.status === 'newborn' ? '&#10024;' : c.status === 'deceased' ? '&dagger;' : ''}</span>
+                          </span>`
+                        )
+                        .join('')}
+                    </div>
+                  </div>`
+                )
+                .join('')
+            : `<span class="muted" style="font-size:0.78rem;">No children listed</span>`
+        }
+      </div>
+      ${
+        (h.gallery || []).length
+          ? `<div class="hh-mini-gallery-strip">
+              <div class="hh-mini-thumbs">
+                ${h.gallery
+                  .slice(0, 4)
+                  .map((gp) => `<img src="${gp.src}" alt="${escapeHtml(gp.caption || 'Household memory')}" loading="lazy" />`)
+                  .join('')}
+                ${h.gallery.length > 4 ? `<span class="hh-mini-more">+${h.gallery.length - 4}</span>` : ''}
+              </div>
+              <span class="hh-mini-gallery-label">&#128247; ${h.gallery.length} ${h.gallery.length === 1 ? 'Photo' : 'Photos'}</span>
+            </div>`
+          : ''
+      }
+    </div>
+  </div>`;
+}
+
 function renderAlbumHouseholds() {
   const q = (document.getElementById('householdSearchInput').value || '').trim().toLowerCase();
   const filter = document.getElementById('householdFilterSelect').value;
   const container = document.getElementById('householdsByGenContainer');
 
-  const filtered = (state.data.households || []).filter((h) => {
+  const lineageSorted = sortHouseholdsByLineage(state.data.households || []);
+
+  const filtered = lineageSorted.filter((h) => {
     const spouses = getSpouses(h);
     const hasNb = (h.children || []).some((c) => c.status === 'newborn');
     const hasDec =
@@ -911,6 +1104,10 @@ function renderAlbumHouseholds() {
 
     if (filter === 'newborn' && !hasNb) return false;
     if (filter === 'deceased' && !hasDec) return false;
+    if (filter.startsWith('gen:')) {
+      const targetGen = Number(filter.split(':')[1]);
+      if ((Number(h.generation) || 1) !== targetGen) return false;
+    }
 
     if (q) {
       const hay = [
@@ -946,112 +1143,45 @@ function renderAlbumHouseholds() {
     .map((gen) => {
       const list = grouped.get(gen);
       const sectionGenHeading = gen <= 1 ? 'Root (Founding Household)' : ordinalGen(gen);
-      return `<div class="gen-block">
-        <div class="gen-title">${sectionGenHeading} &middot; ${list.length} ${list.length === 1 ? 'Household' : 'Households'}</div>
-        <div class="households-grid">
-          ${list
-            .map((h) => {
-              const parentHh = h.parentHouseholdId ? getHousehold(h.parentHouseholdId) : null;
-              const kids = h.children || [];
-              const cameos = getHouseholdAdultCameos(h);
-              const unionGroups = groupChildrenByUnion(kids);
 
-              // Priority 1: Group Family Portrait if uploaded. Priority 2: Individual Cameo Portraits (1 + number of wives/husbands)!
-              const topVisualHtml = h.familyPortrait
-                ? `<div class="hh-portrait-wrap">
-                    <img src="${h.familyPortrait}" alt="${escapeHtml(h.householdName)}" loading="lazy" />
-                    <span class="hh-gen-tag">${ordinalGen(Number(h.generation) || 1)}</span>
-                  </div>`
-                : `<div class="hh-cameos-banner">
-                    <span class="hh-gen-tag">${ordinalGen(Number(h.generation) || 1)}</span>
-                    <div class="hh-cameos-row">
-                      ${cameos
-                        .map(
-                          (c) => `<div class="cameo-item ${c.status === 'deceased' ? 'is-deceased' : ''}">
-                            <img class="cameo-avatar" src="${c.src}" alt="${escapeHtml(c.name)}" loading="lazy" />
-                            <span class="cameo-name">${escapeHtml(c.name)}</span>
-                            <span class="cameo-role">${escapeHtml(c.role)}${c.status === 'deceased' ? ' · †' : ''}</span>
-                          </div>`
-                        )
-                        .join('')}
-                    </div>
-                  </div>`;
+      // Group consecutive cards inside this generation by their Parent Household (Direct Descendant Family Line!)
+      const parentGroups = [];
+      list.forEach((h) => {
+        const pKey = h.parentHouseholdId || '__root__';
+        const lastGrp = parentGroups[parentGroups.length - 1];
+        if (lastGrp && lastGrp.parentId === pKey) {
+          lastGrp.items.push(h);
+        } else {
+          parentGroups.push({ parentId: pKey, items: [h] });
+        }
+      });
 
-              return `<div class="hh-card" data-hh-id="${escapeHtml(h.id)}">
-                ${topVisualHtml}
-                <div class="hh-body">
-                  <div>
-                    <div class="hh-title">${escapeHtml(h.householdName)}</div>
-                    ${parentHh ? `<div class="hh-parent-link">From: ${escapeHtml(parentHh.householdName)}</div>` : ''}
-                  </div>
+      const showParentSubheaders = gen >= 3 || parentGroups.length > 1;
 
-                  ${
-                    h.address || h.phone
-                      ? `<div class="hh-contact-meta">
-                          ${h.address ? `<span>&#128205; ${escapeHtml(h.address)}</span>` : ''}
-                          ${h.phone ? `<span>&#128222; ${escapeHtml(h.phone)}</span>` : ''}
-                        </div>`
-                      : ''
-                  }
-
-                  <div class="hh-parents-box">
-                    <div class="person-line ${h.head?.status === 'deceased' ? 'is-deceased' : ''}">
-                      <span>${escapeHtml(h.head?.name || '')}</span>
-                      ${statusBadgeHtml(h.head?.status || 'living')}
-                    </div>
-                    ${getSpouses(h)
-                      .map(
-                        (sp) => `<div class="person-line ${sp.status === 'deceased' ? 'is-deceased' : ''}">
-                          <span>${escapeHtml(sp.name)}${sp.role && sp.role !== 'Partner' ? ` <small class="muted">(${escapeHtml(sp.role)})</small>` : ''}</span>
-                          ${statusBadgeHtml(sp.status || 'living')}
-                        </div>`
-                      )
-                      .join('')}
-                  </div>
-
-                  <div class="hh-children-section">
-                    <span class="hh-children-label">Children (${kids.length})</span>
-                    ${
-                      kids.length
-                        ? unionGroups
-                            .map(
-                              (grp) => `<div class="union-subblock">
-                                ${grp.label ? `<div class="union-subtitle">${escapeHtml(grp.label)}</div>` : ''}
-                                <div class="children-chips">
-                                  ${grp.items
-                                    .map(
-                                      (c) => `<span class="child-chip status-${escapeHtml(c.status || 'living')}">
-                                        <span class="child-chip-name">${escapeHtml(c.name)}</span>
-                                        <span>${c.status === 'newborn' ? '&#10024;' : c.status === 'deceased' ? '&dagger;' : ''}</span>
-                                      </span>`
-                                    )
-                                    .join('')}
-                                </div>
-                              </div>`
-                            )
-                            .join('')
-                        : `<span class="muted" style="font-size:0.78rem;">No children listed</span>`
-                    }
-                  </div>
-                  ${
-                    (h.gallery || []).length
-                      ? `<div class="hh-mini-gallery-strip">
-                          <div class="hh-mini-thumbs">
-                            ${h.gallery
-                              .slice(0, 4)
-                              .map((gp) => `<img src="${gp.src}" alt="${escapeHtml(gp.caption || 'Household memory')}" loading="lazy" />`)
-                              .join('')}
-                            ${h.gallery.length > 4 ? `<span class="hh-mini-more">+${h.gallery.length - 4}</span>` : ''}
-                          </div>
-                          <span class="hh-mini-gallery-label">&#128247; ${h.gallery.length} ${h.gallery.length === 1 ? 'Photo' : 'Photos'}</span>
-                        </div>`
-                      : ''
-                  }
+      const innerContentHtml = showParentSubheaders
+        ? parentGroups
+            .map((pg) => {
+              const pHh = pg.parentId !== '__root__' ? getHousehold(pg.parentId) : null;
+              return `<div class="parent-branch-group">
+                ${
+                  pHh
+                    ? `<div class="parent-branch-header">
+                        <span class="parent-branch-title">&#10022; Direct Descendants of <strong>${escapeHtml(pHh.householdName)}</strong></span>
+                        <span class="parent-branch-count">${pg.items.length} ${pg.items.length === 1 ? 'Household' : 'Households'}</span>
+                      </div>`
+                    : ''
+                }
+                <div class="households-grid">
+                  ${pg.items.map(renderHouseholdAlbumCard).join('')}
                 </div>
               </div>`;
             })
-            .join('')}
-        </div>
+            .join('')
+        : `<div class="households-grid">${list.map(renderHouseholdAlbumCard).join('')}</div>`;
+
+      return `<div class="gen-block">
+        <div class="gen-title">${sectionGenHeading} &middot; ${list.length} ${list.length === 1 ? 'Household' : 'Households'}</div>
+        ${innerContentHtml}
       </div>`;
     })
     .join('');
@@ -1173,15 +1303,16 @@ function renderManagePhotosList(force = false) {
 
 /* ==================== AESTHETIC HEIRLOOM FAMILY TREE ==================== */
 function buildHeirloomTreeMarkup(households) {
-  const byId = new Map(households.map((h) => [h.id, h]));
-  const roots = households.filter((h) => !h.parentHouseholdId || !byId.has(h.parentHouseholdId));
+  const ordered = sortHouseholdsByLineage(households);
+  const byId = new Map(ordered.map((h) => [h.id, h]));
+  const roots = ordered.filter((h) => !h.parentHouseholdId || !byId.has(h.parentHouseholdId));
   const visited = new Set();
 
   function buildSubtree(hh) {
     if (visited.has(hh.id)) return '';
     visited.add(hh.id);
 
-    const childHouseholds = households.filter((c) => !visited.has(c.id) && c.parentHouseholdId === hh.id);
+    const childHouseholds = ordered.filter((c) => !visited.has(c.id) && c.parentHouseholdId === hh.id);
     const spouses = getSpouses(hh);
     const kids = hh.children || [];
     const cameos = getHouseholdAdultCameos(hh);
@@ -1241,8 +1372,14 @@ function buildHeirloomTreeMarkup(households) {
 
 function renderTree() {
   const canvas = document.getElementById('treeCanvas');
+  const stage = document.getElementById('treeStage');
   const households = state.data.households || [];
   if (!households.length) {
+    if (stage) {
+      stage.style.width = '100%';
+      stage.style.height = 'auto';
+    }
+    canvas.style.transform = 'none';
     canvas.innerHTML = `<div class="empty-state" style="background:rgba(255,255,255,0.8);">No households yet. Click <strong>+ Add Household</strong> to start your family tree!</div>`;
     return;
   }
@@ -1251,13 +1388,69 @@ function renderTree() {
 }
 
 function applyZoom() {
-  document.getElementById('treeCanvas').style.transform = `scale(${state.treeZoom})`;
-  document.getElementById('zoomReadout').textContent = `${Math.round(state.treeZoom * 100)}%`;
+  const canvas = document.getElementById('treeCanvas');
+  const stage = document.getElementById('treeStage');
+  if (!canvas) return;
+
+  const prevTransform = canvas.style.transform;
+  canvas.style.transform = 'none';
+  const natW = Math.max(1, canvas.scrollWidth);
+  const natH = Math.max(1, canvas.scrollHeight);
+  canvas.style.transform = prevTransform;
+
+  const z = state.treeZoom;
+  canvas.style.transform = `scale(${z})`;
+  if (stage) {
+    stage.style.width = `${Math.ceil(natW * z)}px`;
+    stage.style.height = `${Math.ceil(natH * z)}px`;
+  }
+  document.getElementById('zoomReadout').textContent = `${Math.round(z * 100)}%`;
+}
+
+function fitTreeToViewport(centerHorizontally = true) {
+  const vp = document.getElementById('treeViewport');
+  const canvas = document.getElementById('treeCanvas');
+  if (!vp || !canvas || !(state.data.households || []).length) return;
+
+  canvas.style.transform = 'none';
+  const natW = Math.max(1, canvas.scrollWidth);
+  const avail = Math.max(240, vp.clientWidth - 40);
+  state.treeZoom = natW > avail ? Math.max(0.28, Math.min(1, +(avail / natW).toFixed(2))) : 1;
+  applyZoom();
+
+  if (centerHorizontally) {
+    requestAnimationFrame(() => {
+      const maxScroll = Math.max(0, vp.scrollWidth - vp.clientWidth);
+      vp.scrollLeft = Math.round(maxScroll / 2);
+      vp.scrollTop = 0;
+    });
+  }
 }
 
 /* ==================== DROPDOWNS & NAVIGATION ==================== */
 function populateDropdowns() {
-  const sorted = [...(state.data.households || [])].sort((a, b) => (Number(a.generation) || 1) - (Number(b.generation) || 1));
+  const sorted = sortHouseholdsByLineage(state.data.households || []);
+
+  // Also update Web Album Generation filter options dynamically
+  const webFilterSel = document.getElementById('householdFilterSelect');
+  if (webFilterSel) {
+    const prevFilter = webFilterSel.value || 'all';
+    const distinctLevels = Array.from(new Set(sorted.map((h) => Number(h.generation) || 1))).sort((a, b) => a - b);
+    webFilterSel.innerHTML =
+      `<option value="all">All Households</option>` +
+      `<option value="newborn">With Newborns</option>` +
+      `<option value="deceased">With Deceased</option>` +
+      (distinctLevels.length
+        ? `<optgroup label="Filter by Generation">` +
+          distinctLevels
+            .map((lvl) => `<option value="gen:${lvl}">${escapeHtml(lvl <= 1 ? 'Root (Founding)' : ordinalGen(lvl))}</option>`)
+            .join('') +
+          `</optgroup>`
+        : '');
+    if (Array.from(webFilterSel.options).some((o) => o.value === prevFilter)) {
+      webFilterSel.value = prevFilter;
+    }
+  }
 
   const parentSel = document.getElementById('hhParentSelect');
   const prevParent = parentSel.value;
@@ -1292,6 +1485,16 @@ function switchView(view) {
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${view}`));
   document.querySelectorAll('.nav-btn, .mob-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (view === 'tree') {
+    requestAnimationFrame(() => {
+      if (!state.treeInitializedFit) {
+        state.treeInitializedFit = true;
+        fitTreeToViewport(true);
+      } else {
+        applyZoom();
+      }
+    });
+  }
 }
 
 function openFillTool(toolKey) {
@@ -2414,32 +2617,120 @@ function closeDrawer() {
   document.getElementById('hhDrawerBackdrop').classList.add('hidden');
 }
 
-/* ==================== TREE DRAG & ZOOM ==================== */
+/* ==================== TREE DRAG, 2-FINGER PINCH-TO-ZOOM & TRACKPAD ZOOM ==================== */
 function bindTreeViewport() {
   const vp = document.getElementById('treeViewport');
-  document.getElementById('zoomInBtn').onclick = () => { state.treeZoom = Math.min(1.5, +(state.treeZoom + 0.12).toFixed(2)); applyZoom(); };
-  document.getElementById('zoomOutBtn').onclick = () => { state.treeZoom = Math.max(0.45, +(state.treeZoom - 0.12).toFixed(2)); applyZoom(); };
-  document.getElementById('zoomFitBtn').onclick = () => {
-    const w = document.getElementById('treeCanvas').scrollWidth;
-    const avail = vp.clientWidth - 40;
-    state.treeZoom = w > avail ? Math.max(0.48, +(avail / w).toFixed(2)) : 1;
+  const canvas = document.getElementById('treeCanvas');
+
+  const zoomAroundPoint = (newZoom, clientX, clientY) => {
+    const clamped = Math.max(0.22, Math.min(1.65, +newZoom.toFixed(3)));
+    const oldZoom = state.treeZoom || 1;
+    if (clamped === oldZoom) return;
+
+    const rect = vp.getBoundingClientRect();
+    const viewX = clientX - rect.left;
+    const viewY = clientY - rect.top;
+    const treeX = (vp.scrollLeft + viewX) / oldZoom;
+    const treeY = (vp.scrollTop + viewY) / oldZoom;
+
+    state.treeZoom = clamped;
     applyZoom();
+
+    vp.scrollLeft = Math.max(0, treeX * clamped - viewX);
+    vp.scrollTop = Math.max(0, treeY * clamped - viewY);
   };
 
+  document.getElementById('zoomInBtn').onclick = () => {
+    const rect = vp.getBoundingClientRect();
+    zoomAroundPoint(state.treeZoom + 0.14, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  };
+  document.getElementById('zoomOutBtn').onclick = () => {
+    const rect = vp.getBoundingClientRect();
+    zoomAroundPoint(state.treeZoom - 0.14, rect.left + rect.width / 2, rect.top + rect.height / 2);
+  };
+  document.getElementById('zoomFitBtn').onclick = () => fitTreeToViewport(true);
+
+  // Desktop mouse drag-to-pan
   let down = false, sx = 0, sy = 0, sl = 0, st = 0;
   vp.addEventListener('mousedown', (e) => {
     if (e.target.closest('.tree-hh-node')) return;
-    down = true; vp.classList.add('dragging');
-    sx = e.pageX - vp.offsetLeft; sy = e.pageY - vp.offsetTop;
-    sl = vp.scrollLeft; st = vp.scrollTop;
+    down = true;
+    vp.classList.add('dragging');
+    sx = e.pageX - vp.offsetLeft;
+    sy = e.pageY - vp.offsetTop;
+    sl = vp.scrollLeft;
+    st = vp.scrollTop;
   });
-  window.addEventListener('mouseup', () => { down = false; vp.classList.remove('dragging'); });
+  window.addEventListener('mouseup', () => {
+    down = false;
+    vp.classList.remove('dragging');
+  });
   vp.addEventListener('mousemove', (e) => {
     if (!down) return;
     e.preventDefault();
     vp.scrollLeft = sl - (e.pageX - vp.offsetLeft - sx);
     vp.scrollTop = st - (e.pageY - vp.offsetTop - sy);
   });
+
+  // Laptop trackpad pinch / Ctrl + MouseWheel zoom
+  vp.addEventListener(
+    'wheel',
+    (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      canvas.classList.add('is-pinching');
+      const factor = Math.exp(-e.deltaY * 0.004);
+      zoomAroundPoint(state.treeZoom * factor, e.clientX, e.clientY);
+      clearTimeout(vp._wheelZoomEnd);
+      vp._wheelZoomEnd = setTimeout(() => canvas.classList.remove('is-pinching'), 120);
+    },
+    { passive: false }
+  );
+
+  // Mobile & Tablet 2-Finger Pinch-to-Zoom (anchored right between your 2 fingers!)
+  let isPinching = false;
+  let pinchStartDist = 0;
+  let pinchStartZoom = 1;
+
+  const touchDistance = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+  vp.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        isPinching = true;
+        canvas.classList.add('is-pinching');
+        pinchStartDist = Math.max(10, touchDistance(e.touches[0], e.touches[1]));
+        pinchStartZoom = state.treeZoom || 1;
+      }
+    },
+    { passive: false }
+  );
+
+  vp.addEventListener(
+    'touchmove',
+    (e) => {
+      if (isPinching && e.touches.length === 2) {
+        e.preventDefault();
+        const curDist = Math.max(10, touchDistance(e.touches[0], e.touches[1]));
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        const nextZoom = pinchStartZoom * (curDist / pinchStartDist);
+        zoomAroundPoint(nextZoom, midX, midY);
+      }
+    },
+    { passive: false }
+  );
+
+  const endPinch = (e) => {
+    if (isPinching && (!e.touches || e.touches.length < 2)) {
+      isPinching = false;
+      canvas.classList.remove('is-pinching');
+    }
+  };
+  vp.addEventListener('touchend', endPinch);
+  vp.addEventListener('touchcancel', endPinch);
 }
 
 /* ==================== LIGHTBOX, JSON SHARE/MERGE & PRINT PDF ==================== */
@@ -2609,59 +2900,42 @@ function bindModals() {
   // Aesthetic Keepsake Album Studio & PDF Export Modal
   const printModal = document.getElementById('printModalBackdrop');
   const themeSelect = document.getElementById('albumThemeSelect');
+  const genFilterSelect = document.getElementById('albumGenFilterSelect');
   const introDrawer = document.getElementById('studioIntroDrawer');
 
-  const fitExportTreeLayouts = () => {
-    const previewMount = document.getElementById('albumPreviewMount');
-    const printBook = document.getElementById('keepsakePrintBook');
-    if (!previewMount) return;
+  const populateExportGenFilter = () => {
+    if (!genFilterSelect) return;
+    const prev = genFilterSelect.value || 'all';
+    const levels = Array.from(
+      new Set((state.data.households || []).map((h) => Number(h.generation) || 1))
+    ).sort((a, b) => a - b);
 
-    const maxW = 685;
-    const maxH = 735;
-
-    previewMount.querySelectorAll('.ks-tree-sizer').forEach((sizer) => {
-      const scaleEl = sizer.querySelector('.ks-tree-scale');
-      if (!scaleEl) return;
-
-      sizer.style.width = 'auto';
-      sizer.style.height = 'auto';
-      scaleEl.style.transform = 'none';
-      scaleEl.style.width = 'max-content';
-
-      const natW = Math.max(1, scaleEl.scrollWidth);
-      const natH = Math.max(1, scaleEl.scrollHeight);
-      const ratio = Math.min(1, maxW / natW, maxH / natH);
-
-      scaleEl.style.width = `${natW}px`;
-      scaleEl.style.transformOrigin = 'top left';
-      scaleEl.style.transform = `scale(${ratio.toFixed(4)})`;
-      sizer.style.width = `${Math.ceil(natW * ratio)}px`;
-      sizer.style.height = `${Math.ceil(natH * ratio)}px`;
-    });
-
-    if (printBook) {
-      printBook.innerHTML = previewMount.innerHTML;
+    genFilterSelect.innerHTML =
+      `<option value="all">All Generations (Full Book)</option>` +
+      levels
+        .map(
+          (lvl) =>
+            `<option value="${lvl}">${escapeHtml(lvl <= 1 ? 'Root Only (Founding)' : `${ordinalGen(lvl)} Only`)}</option>`
+        )
+        .join('');
+    if (Array.from(genFilterSelect.options).some((o) => o.value === prev)) {
+      genFilterSelect.value = prev;
     }
   };
 
   const refreshAlbumStudioPreview = () => {
     const html = buildKeepsakeAlbumHtml();
     const previewMount = document.getElementById('albumPreviewMount');
+    const printBook = document.getElementById('keepsakePrintBook');
     previewMount.innerHTML = html;
-    fitExportTreeLayouts();
-
-    // Re-fit once any portrait images inside the tree finish decoding
-    previewMount.querySelectorAll('.ks-tree-scale img').forEach((img) => {
-      if (!img.complete) {
-        img.addEventListener('load', fitExportTreeLayouts, { once: true });
-      }
-    });
+    if (printBook) printBook.innerHTML = html;
   };
 
   document.getElementById('openPrintModalBtn').onclick = () => {
     document.getElementById('studioIntroHeading').value = state.data.origin.introHeading || 'Introduction & Family Dedication';
     document.getElementById('studioIntroSignoff').value = state.data.origin.introSignoff || state.data.origin.homeland || '';
     document.getElementById('studioIntroBody').value = state.data.origin.introBody || '';
+    populateExportGenFilter();
     printModal.classList.remove('hidden');
     refreshAlbumStudioPreview();
   };
@@ -2684,6 +2958,7 @@ function bindModals() {
 
   document.getElementById('closePrintModalBtn').onclick = () => printModal.classList.add('hidden');
   themeSelect.addEventListener('change', refreshAlbumStudioPreview);
+  genFilterSelect?.addEventListener('change', refreshAlbumStudioPreview);
   printModal.querySelectorAll('.studio-toggles input[type="checkbox"]').forEach((cb) => {
     cb.addEventListener('change', refreshAlbumStudioPreview);
   });
@@ -2696,21 +2971,111 @@ function bindModals() {
   };
 }
 
+/* Build full-size, cut-by-generation Pedigree Blocks (Parent at top -> 2-3 column wrapped grid of up to 6 child households per page!) */
+function renderPedigreeParentBlockHtml(parentHh, childSlice, partIndex = 0, totalParts = 0) {
+  const pCameos = getHouseholdAdultCameos(parentHh);
+  const pSpouses = getSpouses(parentHh);
+  const pCouple = [
+    `${escapeHtml(parentHh.head?.name || '')}${parentHh.head?.status === 'deceased' ? ' †' : ''}`,
+    ...pSpouses.map(
+      (sp) =>
+        `${escapeHtml(sp.name)}${sp.role && sp.role !== 'Partner' ? ` (${escapeHtml(sp.role)})` : ''}${sp.status === 'deceased' ? ' †' : ''}`
+    )
+  ].join(' &bull; ');
+
+  const colClass = childSlice.length === 1 ? 'cols-1' : childSlice.length === 2 ? 'cols-2' : '';
+  const targetGenLabel = ordinalGen(Number(childSlice[0]?.generation) || (Number(parentHh.generation) || 1) + 1);
+  const partSuffix = totalParts > 1 ? ` &middot; Part ${partIndex + 1} of ${totalParts}` : '';
+
+  return `<div class="ks-ped-block">
+    <div class="ks-ped-parent-card">
+      <div class="ks-ped-parent-avatars">
+        ${pCameos
+          .slice(0, 3)
+          .map((c) => `<img src="${c.src}" alt="${escapeHtml(c.name)}" />`)
+          .join('')}
+      </div>
+      <div class="ks-ped-parent-copy">
+        <span class="ks-ped-parent-gen">${ordinalGen(Number(parentHh.generation) || 1)} &middot; Parent Household</span>
+        <div class="ks-ped-parent-title">${escapeHtml(parentHh.householdName)}</div>
+        <div class="ks-ped-parent-couple">${pCouple}</div>
+      </div>
+    </div>
+
+    <div class="ks-ped-connector">
+      <div class="ks-ped-stem-line"></div>
+      <div class="ks-ped-stem-bar">&#10022; ${escapeHtml(targetGenLabel)} Descendant Households${partSuffix} &#10022;</div>
+    </div>
+
+    <div class="ks-ped-grid ${colClass}">
+      ${childSlice
+        .map((ch) => {
+          const chCameos = getHouseholdAdultCameos(ch);
+          const chSpouses = getSpouses(ch);
+          const chKids = (ch.children || []).slice(0, 12);
+          const extraKids = Math.max(0, (ch.children || []).length - chKids.length);
+          const chCouple = [
+            `${escapeHtml(ch.head?.name || '')}${ch.head?.status === 'deceased' ? ' †' : ''}`,
+            ...chSpouses.map(
+              (sp) =>
+                `${escapeHtml(sp.name)}${sp.role && sp.role !== 'Partner' ? ` (${escapeHtml(sp.role)})` : ''}${sp.status === 'deceased' ? ' †' : ''}`
+            )
+          ].join(' &bull; ');
+
+          const visualTop = ch.familyPortrait
+            ? `<img class="ks-ped-child-portrait" src="${ch.familyPortrait}" alt="${escapeHtml(ch.householdName)}" />`
+            : chCameos
+                .slice(0, 3)
+                .map((c) => `<img class="ks-ped-child-cameo" src="${c.src}" alt="${escapeHtml(c.name)}" />`)
+                .join('');
+
+          return `<div class="ks-ped-child-card">
+            <div class="ks-ped-child-top">${visualTop}</div>
+            <div class="ks-ped-child-title">${escapeHtml(ch.householdName)}</div>
+            <div class="ks-ped-child-couple">${chCouple}</div>
+            ${
+              chKids.length
+                ? `<div class="ks-ped-kids-wrap">
+                    <div class="ks-ped-kids-label">Children (${(ch.children || []).length})</div>
+                    <div class="ks-ped-kids-grid">
+                      ${chKids
+                        .map(
+                          (k) =>
+                            `<span class="ks-ped-kid-item">${escapeHtml(k.name)}${k.status === 'newborn' ? ' &#10024;' : k.status === 'deceased' ? ' &dagger;' : ''}</span>`
+                        )
+                        .join('')}
+                      ${extraKids > 0 ? `<span class="ks-ped-kid-item">+${extraKids} more</span>` : ''}
+                    </div>
+                  </div>`
+                : ''
+            }
+          </div>`;
+        })
+        .join('')}
+    </div>
+  </div>`;
+}
+
 /* ==================== AESTHETIC KEEPSAKE PHOTO ALBUM GENERATOR ==================== */
 function buildKeepsakeAlbumHtml() {
   const modal = document.getElementById('printModalBackdrop');
   const theme = document.getElementById('albumThemeSelect')?.value || 'linen';
+  const genFilterVal = document.getElementById('albumGenFilterSelect')?.value || 'all';
+  const targetGenLevel = genFilterVal === 'all' ? null : Number(genFilterVal);
+
   const checked = new Set(
     Array.from(modal.querySelectorAll('.studio-toggles input[type="checkbox"]:checked')).map((c) => c.value)
   );
 
   const { origin, households, photos } = state.data;
   const familyTitle = origin.familyName || 'Our Family Album';
-  const sortedHouseholds = [...(households || [])].sort(
-    (a, b) => (Number(a.generation) || 1) - (Number(b.generation) || 1)
-  );
+  const allSortedHouseholds = sortHouseholdsByLineage(households || []);
+  const scopedHouseholds = targetGenLevel
+    ? allSortedHouseholds.filter((h) => (Number(h.generation) || 1) === targetGenLevel)
+    : allSortedHouseholds;
+
   const gensCount = new Set(
-    sortedHouseholds
+    allSortedHouseholds
       .filter((h) => (Number(h.generation) || 1) >= 2)
       .map((h) => (Number(h.generation) || 1) - 1)
   ).size;
@@ -2747,28 +3112,32 @@ function buildKeepsakeAlbumHtml() {
       <path d="M46 88H74" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
     </svg>`;
 
+    const ribbonText = targetGenLevel
+      ? `${ordinalGen(targetGenLevel)} Chapter &middot; ${scopedHouseholds.length} ${scopedHouseholds.length === 1 ? 'Household' : 'Households'}`
+      : `${allSortedHouseholds.length} ${allSortedHouseholds.length === 1 ? 'Household' : 'Households'} &middot; ${
+          gensCount > 0
+            ? `Root &amp; ${gensCount} ${gensCount === 1 ? 'Generation' : 'Generations'}`
+            : 'Founding Root'
+        }`;
+
     sheets.push(
       wrapSheet(
         `<div class="ks-cover-center">
           ${ornamentSvg}
-          <span class="ks-script-overline">A Cherished Family Keepsake</span>
+          <span class="ks-script-overline">${targetGenLevel ? `${escapeHtml(ordinalGen(targetGenLevel))} Volume` : 'A Cherished Family Keepsake'}</span>
           <h1 class="ks-cover-title">${escapeHtml(familyTitle)}</h1>
           ${origin.homeland ? `<p class="ks-cover-homeland">${escapeHtml(origin.homeland)}</p>` : ''}
           <div class="ks-divider-diamond">&#10022;</div>
           ${origin.summary ? `<p class="ks-cover-story">&ldquo;${escapeHtml(origin.summary)}&rdquo;</p>` : ''}
           ${crestEmblemSvg}
-          <div class="ks-cover-Ribbon">${sortedHouseholds.length} ${sortedHouseholds.length === 1 ? 'Household' : 'Households'} &middot; ${
-            gensCount > 0
-              ? `Root &amp; ${gensCount} ${gensCount === 1 ? 'Generation' : 'Generations'}`
-              : 'Founding Root'
-          }</div>
+          <div class="ks-cover-Ribbon">${ribbonText}</div>
         </div>`,
         origin.homeland || 'Prepared by Luise Yambao (2026)'
       )
     );
   }
 
-  // 1B. DEDICATED INTRODUCTION / FOREWORD PAGE
+  // 2. DEDICATED INTRODUCTION / FOREWORD PAGE
   if (checked.has('intro')) {
     const introTitle = origin.introHeading || 'Introduction & Family Dedication';
     const introParagraphs = String(origin.introBody || origin.summary || '')
@@ -2799,18 +3168,115 @@ function buildKeepsakeAlbumHtml() {
     );
   }
 
-  // 2. WHOLE-PAGE HOUSEHOLD EDITORIAL PROFILE PAGES (+ OPTIONAL PERSONAL HOUSEHOLD GALLERY RIGHT AFTER!)
-  if ((checked.has('households') || checked.has('hh-galleries')) && sortedHouseholds.length) {
+  // 3. FAMILY LINEAGE TREE PAGES — PLACED RIGHT AFTER INTRODUCTION & CUT CLEANLY BY GENERATION!
+  if (checked.has('tree') && allSortedHouseholds.length) {
+    const maxLevel = Math.max(...allSortedHouseholds.map((h) => Number(h.generation) || 1));
+    const parentLevelsToRender = [];
+
+    if (!targetGenLevel) {
+      for (let pLvl = 1; pLvl < maxLevel; pLvl++) parentLevelsToRender.push(pLvl);
+    } else if (targetGenLevel === 1) {
+      if (maxLevel >= 2) parentLevelsToRender.push(1);
+    } else {
+      parentLevelsToRender.push(targetGenLevel - 1);
+    }
+
+    let renderedAnyPedigree = false;
+
+    parentLevelsToRender.forEach((pLvl) => {
+      const childLvl = pLvl + 1;
+      const parentsAtLevel = allSortedHouseholds.filter((h) => (Number(h.generation) || 1) === pLvl);
+      const stepUnits = [];
+
+      parentsAtLevel.forEach((pHh) => {
+        const directKids = allSortedHouseholds.filter((c) => c.parentHouseholdId === pHh.id);
+        if (!directKids.length) return;
+        const perPage = 6; // 3 columns x 2 rows = 6 big, full-size cards per page (8–12 kids = 2 crisp pages!)
+        const totalParts = Math.ceil(directKids.length / perPage);
+        for (let i = 0; i < directKids.length; i += perPage) {
+          stepUnits.push({
+            parentHh: pHh,
+            slice: directKids.slice(i, i + perPage),
+            partIdx: Math.floor(i / perPage),
+            totalParts,
+            isCompactSingleRow: directKids.length <= 3 && totalParts === 1
+          });
+        }
+      });
+
+      // Pack up to two 1-row (1–3 child households) sub-branches onto 1 sheet so pages aren't half empty!
+      let idx = 0;
+      while (idx < stepUnits.length) {
+        const cur = stepUnits[idx];
+        const next = stepUnits[idx + 1];
+        const canPair = cur.isCompactSingleRow && next && next.isCompactSingleRow;
+
+        const stepOverline = `${ordinalGen(pLvl)} &rarr; ${ordinalGen(childLvl)}`;
+        const blocksHtml = canPair
+          ? renderPedigreeParentBlockHtml(cur.parentHh, cur.slice, cur.partIdx, cur.totalParts) +
+            renderPedigreeParentBlockHtml(next.parentHh, next.slice, next.partIdx, next.totalParts)
+          : renderPedigreeParentBlockHtml(cur.parentHh, cur.slice, cur.partIdx, cur.totalParts);
+
+        const sheetHeading = canPair
+          ? `${ordinalGen(childLvl)} Family Branches`
+          : pLvl === 1
+            ? `Founding Root &amp; ${ordinalGen(childLvl)}`
+            : `${escapeHtml(cur.parentHh.householdName)} Branch`;
+
+        sheets.push(
+          wrapSheet(
+            `
+            <div class="ks-page-header">
+              <span class="ks-script-overline">${stepOverline} &middot; Lineage Tree</span>
+              <h2>${sheetHeading}</h2>
+              <p>Ordered by direct family branch &amp; birth order</p>
+            </div>
+            <div class="ks-pedigree-page">
+              ${blocksHtml}
+            </div>
+          `,
+            `${familyTitle} · ${ordinalGen(pLvl)} to ${ordinalGen(childLvl)} Lineage`
+          )
+        );
+
+        renderedAnyPedigree = true;
+        idx += canPair ? 2 : 1;
+      }
+    });
+
+    // Fallback when only a single Root household exists with 0 child households yet
+    if (!renderedAnyPedigree && scopedHouseholds.length) {
+      const solo = scopedHouseholds[0];
+      sheets.push(
+        wrapSheet(
+          `
+          <div class="ks-page-header">
+            <span class="ks-script-overline">Founding Lineage</span>
+            <h2>Family Lineage Tree</h2>
+            <p>${escapeHtml(solo.householdName)}</p>
+          </div>
+          <div class="ks-pedigree-page">
+            ${renderPedigreeParentBlockHtml(solo, [], 0, 1).replace(/<div class="ks-ped-connector">[\s\S]*$/, '</div>')}
+          </div>
+        `,
+          `${familyTitle} · Family Lineage Tree`
+        )
+      );
+    }
+  }
+
+  // 4. WHOLE-PAGE HOUSEHOLD EDITORIAL PROFILES (SORTED BY GENERATION & DIRECT DESCENDANT FAMILY LINE!)
+  if ((checked.has('households') || checked.has('hh-galleries')) && scopedHouseholds.length) {
     const hhTapes = ['tape-gold', 'tape-sage', 'tape-rose', 'tape-kraft'];
-    sortedHouseholds.forEach((hh) => {
+    scopedHouseholds.forEach((hh) => {
       const parentHh = hh.parentHouseholdId ? getHousehold(hh.parentHouseholdId) : null;
+      const grandParentHh = parentHh?.parentHouseholdId ? getHousehold(parentHh.parentHouseholdId) : null;
       const spouses = getSpouses(hh);
       const kids = hh.children || [];
       const cameos = getHouseholdAdultCameos(hh);
       const unionGroups = groupChildrenByUnion(kids);
       const newbornCount = kids.filter((c) => c.status === 'newborn').length;
 
-      // Primary: Group Family Portrait; Fallback when unavailable: Individual Cameo Portraits (1 + number of spouses)
       const portraitMarkup = hh.familyPortrait
         ? `<div class="ks-group-portrait-frame">
             <img src="${hh.familyPortrait}" alt="${escapeHtml(hh.householdName)}" />
@@ -2866,6 +3332,14 @@ function buildKeepsakeAlbumHtml() {
           </div>`
         : `<div class="ks-profile-note">No children recorded in this household yet.</div>`;
 
+      const lineageSubtitle = parentHh
+        ? `Direct Descendant of ${escapeHtml(parentHh.householdName)}${
+            grandParentHh && (Number(hh.generation) || 1) >= 4
+              ? ` (${escapeHtml(grandParentHh.householdName)} Branch)`
+              : ''
+          }`
+        : 'Founding Ancestral Root Household';
+
       if (checked.has('households')) {
         const densityClass =
           kids.length >= 11 ? 'density-compact' : kids.length >= 7 ? 'density-medium' : '';
@@ -2874,11 +3348,9 @@ function buildKeepsakeAlbumHtml() {
             `<div class="ks-fullpage-profile ${densityClass}">
               <div class="ks-profile-masthead">
                 ${ornamentSvg}
-                <div><span class="ks-gen-pill">${ordinalGen(Number(hh.generation) || 1)} &middot; Household Profile</span></div>
+                <div><span class="ks-gen-chapter-pill">${ordinalGen(Number(hh.generation) || 1)} &middot; Household Profile</span></div>
                 <h2 class="ks-profile-title">${escapeHtml(hh.householdName)}</h2>
-                <div class="ks-hh-origin-branch">${
-                  parentHh ? `Descended from ${escapeHtml(parentHh.householdName)}` : 'Founding Ancestral Household'
-                }</div>
+                <div class="ks-hh-origin-branch">${lineageSubtitle}</div>
               </div>
 
               ${portraitMarkup}
@@ -2949,105 +3421,8 @@ function buildKeepsakeAlbumHtml() {
     });
   }
 
-  // 3. HEIRLOOM FAMILY LINEAGE CHART PAGE(S) (Auto-fitted to page bounds & paginated by branch when large!)
-  if (checked.has('tree') && sortedHouseholds.length) {
-    const collectDescendants = (rootId) => {
-      const result = [];
-      const queue = [rootId];
-      const seen = new Set([rootId]);
-      while (queue.length) {
-        const curId = queue.shift();
-        const curHh = sortedHouseholds.find((x) => x.id === curId);
-        if (curHh) result.push(curHh);
-        sortedHouseholds.forEach((cand) => {
-          if (!seen.has(cand.id) && cand.parentHouseholdId === curId) {
-            seen.add(cand.id);
-            queue.push(cand.id);
-          }
-        });
-      }
-      return result;
-    };
-
-    const hasDeepBranches =
-      sortedHouseholds.length > 8 &&
-      sortedHouseholds.some((h) => (Number(h.generation) || 1) >= 3);
-
-    if (!hasDeepBranches) {
-      sheets.push(
-        wrapSheet(
-          `
-          <div class="ks-page-header">
-            <span class="ks-script-overline">Generations Connected</span>
-            <h2>Family Lineage Tree</h2>
-            <p>Tracing our households and descendants across generations</p>
-          </div>
-          <div class="ks-tree-wrap">
-            <div class="ks-tree-sizer">
-              <div class="ks-tree-scale">
-                ${buildHeirloomTreeMarkup(sortedHouseholds)}
-              </div>
-            </div>
-          </div>
-        `,
-          `${familyTitle} · Family Lineage Tree`
-        )
-      );
-    } else {
-      // Sheet A: Founding Root & 1st Generation Overview
-      const overviewSet = sortedHouseholds.filter((h) => (Number(h.generation) || 1) <= 2);
-      if (overviewSet.length) {
-        sheets.push(
-          wrapSheet(
-            `
-            <div class="ks-page-header">
-              <span class="ks-script-overline">Founding Root &amp; First Generation</span>
-              <h2>Family Lineage Overview</h2>
-              <p>Founding Root &amp; 1st Generation Households</p>
-            </div>
-            <div class="ks-tree-wrap">
-              <div class="ks-tree-sizer">
-                <div class="ks-tree-scale">
-                  ${buildHeirloomTreeMarkup(overviewSet)}
-                </div>
-              </div>
-            </div>
-          `,
-            `${familyTitle} · Lineage Overview`
-          )
-        );
-      }
-
-      // Subsequent Sheets: Each 2nd-Generation Household that has 3rd+ Generation Descendants
-      const gen2Roots = sortedHouseholds.filter((h) => (Number(h.generation) || 1) === 2);
-      gen2Roots.forEach((branchRoot) => {
-        const branchList = collectDescendants(branchRoot.id);
-        if (branchList.length <= 1) return; // Already shown completely on Overview sheet
-        sheets.push(
-          wrapSheet(
-            `
-            <div class="ks-page-header">
-              <span class="ks-script-overline">Family Branch Lineage</span>
-              <h2>${escapeHtml(branchRoot.householdName)} Branch</h2>
-              <p>Descendants across generations</p>
-            </div>
-            <div class="ks-tree-wrap">
-              <div class="ks-tree-sizer">
-                <div class="ks-tree-scale">
-                  ${buildHeirloomTreeMarkup(branchList)}
-                </div>
-              </div>
-            </div>
-          `,
-            `${branchRoot.householdName} · Lineage Branch`
-          )
-        );
-      });
-    }
-  }
-
-  // 4. GENERAL FAMILY SCRAPBOOK GALLERY SPREADS AT THE END OF THE EXPORTED BOOK
-  if (checked.has('gallery') && (photos || []).length) {
+  // 5. GENERAL FAMILY SCRAPBOOK GALLERY SPREADS AT THE END OF THE EXPORTED BOOK
+  if (checked.has('gallery') && !targetGenLevel && (photos || []).length) {
     const tapes = ['tape-gold', 'tape-sage', 'tape-rose', 'tape-kraft'];
     const totalGenSpreads = Math.ceil(photos.length / 4);
     for (let i = 0; i < photos.length; i += 4) {

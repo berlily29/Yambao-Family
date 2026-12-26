@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=22" />
+  <link rel="stylesheet" href="./styles.css?v=23" />
 </head>
 <body>
   <!-- Private Family Access Code Gate -->
@@ -166,7 +166,7 @@
           <div>
             <span class="eyebrow">Visual Lineage</span>
             <h2>Household Family Tree</h2>
-            <p class="muted no-print">See how each household connects to their children's households across generations. Click any household to edit or add a child's household.</p>
+            <p class="muted no-print">Pinch with 2 fingers or drag to explore across generations. Tap any household to edit or add a child's household.</p>
           </div>
           <div class="tree-toolbar no-print">
             <div class="zoom-box">
@@ -187,7 +187,9 @@
       </div>
 
       <div class="tree-viewport" id="treeViewport">
-        <div class="tree-canvas" id="treeCanvas"></div>
+        <div class="tree-stage" id="treeStage">
+          <div class="tree-canvas" id="treeCanvas"></div>
+        </div>
       </div>
     </section>
 
@@ -592,7 +594,7 @@
 
         <div class="studio-controls">
           <label class="studio-field">
-            <span>Album Theme</span>
+            <span>Theme</span>
             <select id="albumThemeSelect" class="input input-sm">
               <option value="linen">Warm Cream &amp; Antique Gold</option>
               <option value="sage">Botanical Sage &amp; Ivory</option>
@@ -600,12 +602,19 @@
             </select>
           </label>
 
+          <label class="studio-field">
+            <span>Generation</span>
+            <select id="albumGenFilterSelect" class="input input-sm">
+              <option value="all">All Generations (Full Book)</option>
+            </select>
+          </label>
+
           <div class="studio-toggles">
             <label><input type="checkbox" value="cover" checked /> Cover</label>
             <label><input type="checkbox" value="intro" checked /> Introduction</label>
+            <label><input type="checkbox" value="tree" checked /> Lineage Tree</label>
             <label><input type="checkbox" value="households" checked /> Households</label>
             <label><input type="checkbox" value="hh-galleries" checked /> Household Galleries</label>
-            <label><input type="checkbox" value="tree" checked /> Lineage Chart</label>
             <label><input type="checkbox" value="gallery" checked /> General Gallery</label>
           </div>
 
@@ -639,6 +648,6 @@
   <!-- Dedicated Aesthetic Print Book Target (Only visible during Export / PDF Print) -->
   <div id="keepsakePrintBook" aria-hidden="true"></div>
 
-  <script src="./app.js?v=22"></script>
+  <script src="./app.js?v=23"></script>
 </body>
 </html>

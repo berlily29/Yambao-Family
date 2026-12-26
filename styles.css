@@ -511,6 +511,48 @@ input[type="file"].input {
   margin-bottom: 14px;
 }
 
+/* Parent-Family Descendant Sub-Groups inside Each Generation */
+.parent-branch-group {
+  margin-bottom: 20px;
+}
+
+.parent-branch-group:last-child {
+  margin-bottom: 0;
+}
+
+.parent-branch-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: linear-gradient(90deg, #f8f3e8 0%, #fcfaf5 100%);
+  border: 1px solid #e4d7c1;
+  border-left: 3.5px solid #b68642;
+  border-radius: 8px;
+  padding: 8px 13px;
+  margin-bottom: 12px;
+}
+
+.parent-branch-title {
+  font-size: 0.83rem;
+  color: #4d3b24;
+}
+
+.parent-branch-title strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.parent-branch-count {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #8a642c;
+  background: #efe4cf;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
 .households-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
@@ -1180,6 +1222,7 @@ input[type="file"].input {
   max-height: 78vh;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
   background-color: #fbf8f1;
   background-image:
     radial-gradient(rgba(182, 134, 66, 0.16) 1px, transparent 1px),
@@ -1188,7 +1231,7 @@ input[type="file"].input {
   border: 1.5px solid #dccbb0;
   border-radius: var(--radius-lg);
   box-shadow: inset 0 0 0 6px #fffdf9, 0 10px 28px rgba(43, 33, 24, 0.07);
-  padding: clamp(24px, 3.5vw, 40px) clamp(16px, 2.5vw, 28px) 48px;
+  padding: clamp(20px, 3vw, 34px) clamp(16px, 2.5vw, 28px) 44px;
   cursor: grab;
   position: relative;
 }
@@ -1198,15 +1241,23 @@ input[type="file"].input {
   user-select: none;
 }
 
+.tree-stage {
+  position: relative;
+  margin-inline: auto;
+}
+
 .tree-canvas {
-  transform-origin: top center;
-  transition: transform 0.14s ease-out;
+  transform-origin: top left;
+  transition: transform 0.12s ease-out;
   width: max-content;
-  min-width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 40px;
+}
+
+.tree-canvas.is-pinching {
+  transition: none !important;
 }
 
 /* Warm Antique-Gold Lineage Connectors */
@@ -3143,6 +3194,236 @@ input[type="file"].input {
   color: var(--ks-foil);
   font-weight: 700;
   margin-right: 4px;
+}
+
+/* CUT-BY-GENERATION WRAPPED PEDIGREE SHEETS IN EXPORTED ALBUM (READABLE EVEN WITH 8–12 CHILDREN!) */
+.ks-pedigree-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+}
+
+.ks-ped-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.ks-ped-block + .ks-ped-block {
+  padding-top: 14px;
+  border-top: 1px dashed var(--ks-foil-soft);
+}
+
+.ks-ped-parent-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--ks-accent-bg);
+  border: 1.5px solid var(--ks-foil);
+  border-radius: 10px;
+  padding: 8px 16px;
+  max-width: 92%;
+  box-shadow: 0 4px 12px rgba(43, 33, 24, 0.07);
+}
+
+.ks-ped-parent-avatars {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.ks-ped-parent-avatars img {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.5px solid var(--ks-foil);
+  background: #fff;
+}
+
+.ks-ped-parent-copy {
+  text-align: left;
+  min-width: 0;
+}
+
+.ks-ped-parent-gen {
+  display: block;
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--ks-foil);
+}
+
+.ks-ped-parent-title {
+  font-family: var(--ks-font-serif);
+  font-size: 1.18rem;
+  font-weight: 700;
+  line-height: 1.12;
+  color: var(--ks-ink);
+}
+
+.ks-ped-parent-couple {
+  font-size: 0.72rem;
+  color: var(--ks-muted);
+  line-height: 1.25;
+}
+
+.ks-ped-connector {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  margin-block: 4px 8px;
+}
+
+.ks-ped-stem-line {
+  width: 1.5px;
+  height: 12px;
+  background: var(--ks-foil);
+}
+
+.ks-ped-stem-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: min(82%, 560px);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ks-foil);
+}
+
+.ks-ped-stem-bar::before,
+.ks-ped-stem-bar::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--ks-foil);
+  opacity: 0.65;
+}
+
+.ks-ped-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 12px;
+  align-items: stretch;
+}
+
+.ks-ped-grid.cols-1 {
+  grid-template-columns: minmax(0, 290px);
+  justify-content: center;
+}
+
+.ks-ped-grid.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 275px));
+  justify-content: center;
+}
+
+.ks-ped-child-card {
+  background: #fffdf9;
+  border: 1.2px solid var(--ks-foil);
+  border-radius: 8px;
+  padding: 9px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  box-shadow: 0 3px 10px rgba(43, 33, 24, 0.05);
+}
+
+.ks-ped-child-top {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.ks-ped-child-portrait {
+  width: 68px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--ks-foil-soft);
+  background: var(--ks-accent-bg);
+}
+
+.ks-ped-child-cameo {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.2px solid var(--ks-foil);
+  background: #fff;
+}
+
+.ks-ped-child-title {
+  font-family: var(--ks-font-serif);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.12;
+  color: var(--ks-ink);
+}
+
+.ks-ped-child-couple {
+  font-size: 0.68rem;
+  color: var(--ks-muted);
+  line-height: 1.25;
+  margin-top: 2px;
+}
+
+.ks-ped-kids-wrap {
+  width: 100%;
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dotted var(--ks-foil-soft);
+}
+
+.ks-ped-kids-label {
+  font-size: 0.58rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--ks-foil);
+  margin-bottom: 3px;
+}
+
+.ks-ped-kids-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 6px;
+  text-align: left;
+}
+
+.ks-ped-kid-item {
+  font-family: var(--ks-font-serif);
+  font-size: 0.76rem;
+  line-height: 1.2;
+  color: var(--ks-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ks-gen-chapter-pill {
+  display: inline-block;
+  padding: 2px 10px;
+  border: 1px solid var(--ks-foil-soft);
+  border-radius: 999px;
+  background: var(--ks-accent-bg);
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--ks-foil);
+  margin-bottom: 3px;
 }
 
 /* HEIRLOOM LINEAGE CHART NODES (AUTO-FITTED TO EXACT SHEET BOUNDS IN EXPORT!) */
